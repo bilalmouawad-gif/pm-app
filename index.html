@@ -79,9 +79,77 @@
 
     <!-- Module: Contracts (next stage) -->
     <section class="module" id="mod-contracts" hidden>
-      <div class="soon">
-        <h2>التعاقدات</h2>
-        <p>المرحلة الجاية: قوالب عقود ومقاولين باطن، ونسخ عقد قديم وتغيير الفرق بس، و Export لـ Excel/PDF — مبني على نماذج فولدر "طلبات تعاقد".</p>
+      <!-- list of contract requests -->
+      <div id="ct-listview">
+        <div class="toolbar one">
+          <input id="ct-q" type="search" placeholder="بحث: مقاول، مشروع، بند…">
+        </div>
+        <div id="ct-list" class="list"></div>
+        <button class="fab" id="ct-new" aria-label="طلب تعاقد جديد">+</button>
+      </div>
+
+      <!-- editor -->
+      <div id="ct-editor" hidden>
+        <div class="ct-top">
+          <button class="btn small ghost" id="ct-back">→ رجوع</button>
+          <span class="muted" id="ct-saved"></span>
+          <div class="ct-top-actions">
+            <button class="btn small" id="ct-xlsx">Excel ⬇</button>
+            <button class="btn small" id="ct-print">PDF 🖨</button>
+            <button class="btn small ghost" id="ct-more" aria-label="المزيد">⋯</button>
+          </div>
+        </div>
+        <div class="ct-menu card pad" id="ct-menu" hidden>
+          <button class="btn small" id="ct-import">استيراد بنود من Excel (شيت BOQ)</button>
+          <input type="file" id="ct-import-file" accept=".xlsx,.xls" hidden>
+          <button class="btn small" id="ct-dup">نسخ الطلب كله</button>
+          <button class="btn small danger" id="ct-del">حذف الطلب</button>
+        </div>
+
+        <div class="card pad">
+          <label>اسم الطلب *<input id="ct-title" placeholder="مثلاً: عقد احمد جمال خرسانات رووف سيرانو"></label>
+          <div class="grid2">
+            <label>المقاول<input id="ct-contractor" list="dl-contractors"></label>
+            <label>المشروع<select id="ct-project"><option value="">— اختار —</option></select></label>
+          </div>
+          <div class="grid2">
+            <label>الحالة<select id="ct-status">
+              <option value="draft">مسودة</option><option value="sent">اتبعت للتعاقدات</option>
+              <option value="approved">اتعمد</option><option value="signed">اتمضى</option></select></label>
+            <label>التاريخ<input id="ct-date" type="date"></label>
+          </div>
+          <label>ملاحظة افتراضية للسطور<input id="ct-note" placeholder="مثلاً: يتم سحب الاعمال من …"></label>
+          <div class="ct-sum"><span id="ct-count">0 سطر</span><b id="ct-total">0.00</b></div>
+        </div>
+
+        <!-- fast add: one item × many buildings -->
+        <details class="card pad ct-add" id="ct-add" open>
+          <summary><b>➕ إضافة بند لعمارات</b></summary>
+          <label>دور في بنودك القديمة<input id="ct-lib-q" type="search" placeholder="اكتب جزء من البيان… (البنود اللي استخدمتها قبل كده)"></label>
+          <div class="cc-results" id="ct-lib"></div>
+          <label>البيان *<textarea id="ct-desc" rows="2" placeholder="بالمتر المكعب نجارة وحدادة وفرمجة …"></textarea></label>
+          <div class="chips" id="ct-units"></div>
+          <div class="grid3">
+            <label>الوحدة<input id="ct-unit" value="م3"></label>
+            <label>السعر<input id="ct-price" type="number" inputmode="decimal" step="any"></label>
+            <label>TYPE<input id="ct-type" placeholder="اختياري"></label>
+          </div>
+          <label>كود النشاط (بعد رقم العمارة)<input id="ct-act" dir="ltr" placeholder="033100-20" inputmode="numeric"></label>
+          <div class="cc-pick">
+            <input id="ct-act-q" type="search" placeholder="أو دوّر في الدليل: مسلحة الاسقف، حمامات سباحة…" autocomplete="off">
+            <div class="cc-results" id="ct-act-res"></div>
+          </div>
+          <div class="ct-bld-head"><span>العمارات</span>
+            <span><button type="button" class="linkbtn" id="ct-bld-all">الكل</button> · <button type="button" class="linkbtn" id="ct-bld-none">مسح</button></span></div>
+          <div class="chips" id="ct-blds"><span class="muted">اختار المشروع الأول</span></div>
+          <label class="ct-manual">أو اكتب أرقام العمارات<input id="ct-bld-manual" dir="ltr" placeholder="02,03,04"></label>
+          <label>كمية موحدة لكل العمارات<input id="ct-qall" type="number" inputmode="decimal" step="any" placeholder="اختياري — أو اكتب كمية كل عمارة تحت"></label>
+          <div id="ct-qgrid" class="ct-qgrid"></div>
+          <button class="btn primary wide" id="ct-add-btn">إضافة السطور</button>
+          <p class="err" id="ct-add-err"></p>
+        </details>
+
+        <div id="ct-lines"></div>
       </div>
     </section>
 
@@ -189,10 +257,13 @@
 </dialog>
 <datalist id="dl-sites"></datalist>
 <datalist id="dl-people"></datalist>
+<datalist id="dl-contractors"></datalist>
+<div id="print-area"></div>
 
 <div id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script src="app.js"></script>
+<script src="contracts.js"></script>
 </body>
 </html>

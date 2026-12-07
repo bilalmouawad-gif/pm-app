@@ -74,6 +74,22 @@ function cloudStore(sb, cfg) {
         progress(Math.min(i + 1000, rows.length));
       }
     },
+    // ---- contracts ----
+    reqList: async () => chk(await sb.from('contract_requests').select('*').order('updated_at', { ascending: false })),
+    reqSave: async r => {
+      const row = { title: r.title, contractor: r.contractor, project_code: r.project_code, project_name: r.project_name,
+        status: r.status, note: r.note, req_date: r.req_date || null, items: r.items };
+      return r.id ? chk(await sb.from('contract_requests').update(row).eq('id', r.id).select().single())
+                  : chk(await sb.from('contract_requests').insert(row).select().single());
+    },
+    reqDelete: async id => chk(await sb.from('contract_requests').delete().eq('id', id)),
+    ccProjects: async () => chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', false).filter('code', 'match', '^[0-9]{3}$').order('code')),
+    ccBuildings: async p => chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', false).filter('code', 'match', `^${p}-[^-]+$`).order('code')),
+    ccLookup: async codes => {
+      const out = [];
+      for (let i = 0; i < codes.length; i += 150) out.push(...chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', true).in('code', codes.slice(i, i + 150))));
+      return out;
+    },
     account: async () => (await sb.auth.getUser()).data.user?.email || '',
     logout: () => sb.auth.signOut()
   };
@@ -127,6 +143,19 @@ function demoStore() {
       try { localStorage.setItem(KC, JSON.stringify(rows)); } catch { /* demo: keep in memory if too big */ }
       progress(rows.length);
     },
+    // ---- contracts ----
+    reqList: async () => JSON.parse(localStorage.getItem('pm_demo_reqs') || '[]').sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))),
+    reqSave: async r => {
+      const a = JSON.parse(localStorage.getItem('pm_demo_reqs') || '[]');
+      const row = { ...r, updated_at: new Date().toISOString() };
+      if (!row.id) { row.id = Math.max(0, ...a.map(x => x.id)) + 1; row.created_at = row.updated_at; a.push(row); }
+      else a[a.findIndex(x => x.id === row.id)] = row;
+      localStorage.setItem('pm_demo_reqs', JSON.stringify(a)); return row;
+    },
+    reqDelete: async id => localStorage.setItem('pm_demo_reqs', JSON.stringify(JSON.parse(localStorage.getItem('pm_demo_reqs') || '[]').filter(x => x.id !== id))),
+    ccProjects: async () => ccAll().filter(r => !r.is_item && /^[0-9]{3}$/.test(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })),
+    ccBuildings: async p => ccAll().filter(r => !r.is_item && new RegExp(`^${p}-[^-]+$`).test(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })),
+    ccLookup: async codes => { const s = new Set(codes); return ccAll().filter(r => r.is_item && s.has(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })); },
     account: async () => 'Demo — البيانات محفوظة على الجهاز ده بس',
     logout: async () => {}
   };
@@ -397,6 +426,7 @@ function switchTab(tab) {
   $$('.module').forEach(m => m.hidden = m.id !== 'mod-' + tab);
   $('#top-title').textContent = TITLES[tab];
   if (tab === 'settings') loadSettings();
+  if (tab === 'contracts' && window.PMContracts) window.PMContracts.show();
   window.scrollTo(0, 0);
 }
 
@@ -471,6 +501,9 @@ function wire() {
 
   document.addEventListener('visibilitychange', () => { if (!document.hidden && store && !$('#app').hidden) refresh(); });
 }
+
+// shared helpers for other modules (contracts.js)
+window.PM = { get store() { return store; }, toast, esc, norm, today, iso, loadScript, loadXLSX, fmtDate };
 
 wire();
 boot();
