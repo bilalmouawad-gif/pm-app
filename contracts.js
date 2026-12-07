@@ -576,11 +576,44 @@ const boqRow = it => `<tr><td>${esc(it.type)}</td><td class="c">${esc(it.cc_code
   <td>${money(lineTotal(it))}</td><td>${esc(it.note)}</td></tr>`;
 
 async function pdfLibs() {
-  if (!window.html2canvas) await loadScript(LIBS.h2c);
   if (!window.jspdf) await loadScript(LIBS.jspdf);
 }
 function pageDiv(cls) { const d = document.createElement('div'); d.className = 'pdfpage ' + cls; $('#pdf-host').appendChild(d); return d; }
-const snap = el => html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false });
+
+// Page -> canvas. First choice: let the browser itself draw the page (SVG foreignObject), so Arabic
+// letters stay joined and right-aligned exactly like on screen. html2canvas is only a fallback:
+// on iPhone (WebKit) it draws Arabic letter by letter (disconnected, misaligned).
+const SCALE = 2;
+let nativeOK = null;
+function inkCount(ctx, w, h) {            // dark pixels on a sparse grid (0 => blank page)
+  const d = ctx.getImageData(0, 0, w, h).data; let n = 0;
+  for (let i = 0; i < d.length; i += 4 * 61) if (d[i] < 140) n++;
+  return n;
+}
+async function snapNative(el) {
+  const w = el.offsetWidth, h = el.offsetHeight;
+  const body = new XMLSerializer().serializeToString(el);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * SCALE}" height="${h * SCALE}" viewBox="0 0 ${w} ${h}">` +
+    `<foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="width:${w}px;background:#fff">` +
+    `<style>${PDF_CSS}</style>${body}</div></foreignObject></svg>`;
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('svg render')); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
+  const c = document.createElement('canvas'); c.width = w * SCALE; c.height = h * SCALE;
+  const ctx = c.getContext('2d');
+  const draw = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height); };
+  draw();
+  if (inkCount(ctx, c.width, c.height) < 30) { await new Promise(r => setTimeout(r, 150)); draw(); }   // Safari: 2nd paint
+  if (inkCount(ctx, c.width, c.height) < 30) throw new Error('blank render');                          // also throws if tainted
+  return c;
+}
+async function snap(el) {
+  if (nativeOK !== false) {
+    try { const c = await snapNative(el); nativeOK = true; return c; }
+    catch (e) { nativeOK = false; console.warn('native page render failed, using html2canvas', e); }
+  }
+  if (!window.html2canvas) await loadScript(LIBS.h2c);
+  return html2canvas(el, { scale: SCALE, backgroundColor: '#ffffff', logging: false });
+}
 
 // BOQ table split into A4-landscape pages (794px tall at 96dpi), header repeated on each page
 function boqPages(r) {
