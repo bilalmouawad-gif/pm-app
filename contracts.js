@@ -344,6 +344,7 @@ async function addLines() {
   } catch { missing = lines.length; }
   cur.items.push(...lines);
   clearAdd(false); renderQgrid(); renderLines(); queueSave();
+  if (matchMedia('(pointer: fine)').matches) $('#ct-lib-q').focus();
   toast(`اتضاف ${lines.length} سطر` + (missing ? ` — ${missing} كود مش لاقي اسمه في الدليل` : ''));
 }
 
@@ -909,6 +910,32 @@ function wire() {
   $('#ct-qall').oninput = () => $$('#ct-qgrid input').forEach(i => { i.placeholder = $('#ct-qall').value; });
   $('#ct-qgrid').oninput = e => { const i = e.target.closest('[data-q]'); if (i) qmap[i.dataset.q] = i.value; };
   $('#ct-add-btn').onclick = addLines;
+
+  // keyboard (desktop): Enter = next field / pick first result, Ctrl+Enter = add lines
+  const ORDER = ['#ct-lib-q', '#ct-desc', '#ct-unit', '#ct-price', '#ct-type', '#ct-act', '#ct-qall'];
+  $('#ct-add').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    const t = e.target;
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); addLines(); return; }
+    if (t.id === 'ct-desc') return;                                   // plain Enter = new line in the description
+    if (t.id === 'ct-lib-q' || t.id === 'ct-act-q') {
+      e.preventDefault();
+      const first = $(t.id === 'ct-lib-q' ? '#ct-lib button' : '#ct-act-res button');
+      if (first) first.click();
+      $(t.id === 'ct-lib-q' ? (first ? '#ct-price' : '#ct-desc') : '#ct-qall').focus();
+      return;
+    }
+    if (t.matches('#ct-qgrid input')) {
+      e.preventDefault();
+      const all = $$('#ct-qgrid input'), i = all.indexOf(t);
+      if (i < all.length - 1) all[i + 1].focus(); else addLines();
+      return;
+    }
+    const i = ORDER.indexOf('#' + t.id); if (i < 0) return;
+    e.preventDefault();
+    if (t.id === 'ct-qall') { const q = $('#ct-qgrid input'); if (q && !t.value) q.focus(); else addLines(); return; }
+    $(ORDER[i + 1]).focus();
+  });
 
   // lines
   const L = $('#ct-lines');

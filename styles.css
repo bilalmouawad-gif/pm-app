@@ -273,3 +273,16 @@ dialog#sheet::backdrop { background: rgba(10,20,30,.45); }
 .ct-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-file small { color: var(--muted); }
 .ct-file .x { width: 26px; height: 26px; font-size: .75rem; }
+
+/* ---------- contracts v4: desktop — add panel beside the lines ---------- */
+.ct-keys { display: none; font-size: .78rem; margin: .4rem 0 0; text-align: center; }
+@media (pointer: fine) { .ct-keys { display: block; } }
+@media (min-width: 1100px) {
+  main:has(#ct-editor:not([hidden])) { max-width: 1440px; }
+  #ct-editor:not([hidden]) { display: grid; grid-template-columns: minmax(380px, 440px) minmax(0, 1fr); column-gap: 1rem; align-items: start; }
+  #ct-editor > * { grid-column: 2; }
+  #ct-editor > .ct-top, #ct-editor > .ct-menu { grid-column: 1 / -1; }
+  #ct-editor > #ct-add { grid-column: 1; grid-row: 2 / span 40; position: sticky; top: calc(6.6rem + var(--safe-t));
+    max-height: calc(100vh - 12rem - var(--safe-b)); overflow: auto; margin: 0; }
+  #ct-lines .ct-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.2rem; }
+}
