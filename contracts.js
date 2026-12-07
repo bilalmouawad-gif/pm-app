@@ -770,6 +770,21 @@ async function importBOQ(file) {
 }
 
 // ================= wiring =================
+// ================= mail through Outlook (compose only — Bilal attaches the PDF/ZIP and presses Send) =================
+const MAIL_TO = ['Hasan.Ramadan@ELkhalil-eg.com', 'Bishoy.Fawzy@ELkhalil-eg.com', 'Dc.Newcapital@elkhalil-eg.com'];
+function mailOutlook(r) {
+  const subject = r.title || KIND(r.kind).label;
+  const body = 'Dear All,\r\n\r\nGreetings,\r\n\r\nKindly find attached ' + subject + '.\r\n\r\nBest Regards,';
+  const to = MAIL_TO.join(','), q = 'subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  const mailto = 'mailto:' + to + '?' + q;
+  const ios = /iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  if (!ios) { location.href = mailto; return; }            // desktop / Android: default mail app (Outlook if it's the default)
+  let left = false; const gone = () => { left = true; };
+  document.addEventListener('visibilitychange', gone, { once: true });
+  location.href = 'ms-outlook://compose?to=' + encodeURIComponent(to) + '&' + q;   // Outlook app on iPhone
+  setTimeout(() => { document.removeEventListener('visibilitychange', gone); if (!left && !document.hidden) location.href = mailto; }, 1500);
+}
+
 function wire() {
   wired = true;
   // list
@@ -804,6 +819,7 @@ function wire() {
   $('#ct-xlsx').onclick = () => exportExcel({ ...cur, title: cur.title || autoTitle() });
   $('#ct-print').onclick = async () => { await flush(); exportPdf({ ...cur, title: cur.title || autoTitle() }); };
   $('#ct-zip').onclick = async () => { await flush(); exportZip({ ...cur, title: cur.title || autoTitle() }); };
+  $('#ct-mail').onclick = async () => { await flush(); mailOutlook({ ...cur, title: cur.title || autoTitle() }); };
   $('#ct-ready-btn').onclick = async () => {
     if (!readyFile) return;
     try { await navigator.share({ files: [readyFile], title: readyFile.name }); $('#ct-ready').hidden = true; }
