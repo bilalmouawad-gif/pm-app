@@ -85,8 +85,9 @@ function cloudStore(sb, cfg) {
                   : chk(await sb.from('contract_requests').insert(row).select().single());
     },
     reqDelete: async id => chk(await sb.from('contract_requests').delete().eq('id', id)),
-    ccProjects: async () => chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', false).filter('code', 'match', '^[0-9]{3}$').order('code')),
-    ccBuildings: async p => chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', false).filter('code', 'match', `^${p}-[^-]+$`).order('code')),
+    // projects = first 3 digits of the codes, named from the row whose code is that prefix (patch 07)
+    ccProjects: async () => chk(await sb.rpc('cc_projects')),
+    ccBuildings: async p => chk(await sb.rpc('cc_buildings', { p_project: p })),
     ccLookup: async codes => {
       const out = [];
       for (let i = 0; i < codes.length; i += 150) out.push(...chk(await sb.from('cost_centers').select('code,name_ar').eq('is_item', true).in('code', codes.slice(i, i + 150))));
@@ -113,6 +114,17 @@ function demoStore() {
   }
   let ccCache = null;
   const ccAll = () => ccCache || (ccCache = JSON.parse(localStorage.getItem(KC) || '[]'));
+  // group codes by a key (project prefix / building), name = the row whose code is the key
+  const ccGroup = keyOf => {
+    const m = new Map(), names = new Map(ccAll().map(r => [r.code, r.name_ar]));
+    for (const r of ccAll()) {
+      const k = keyOf(r); if (!k) continue;
+      if (!m.has(k)) m.set(k, { code: k, name_ar: '', items: 0, guess: '' });
+      const g = m.get(k); if (r.is_item) { g.items++; g.guess ||= String(r.name_ar).split('.')[0].split(' - ')[0]; }
+    }
+    return [...m.values()].filter(g => g.items).map(g => ({ code: g.code, name_ar: names.get(g.code) || g.guess || g.code, items: g.items }))
+      .sort((a, b) => a.code.localeCompare(b.code, 'en', { numeric: true }));
+  };
   return {
     kind: 'demo',
     list: async () => read(),
@@ -155,8 +167,8 @@ function demoStore() {
       localStorage.setItem('pm_demo_reqs', JSON.stringify(a)); return row;
     },
     reqDelete: async id => localStorage.setItem('pm_demo_reqs', JSON.stringify(JSON.parse(localStorage.getItem('pm_demo_reqs') || '[]').filter(x => x.id !== id))),
-    ccProjects: async () => ccAll().filter(r => !r.is_item && /^[0-9]{3}$/.test(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })),
-    ccBuildings: async p => ccAll().filter(r => !r.is_item && new RegExp(`^${p}-[^-]+$`).test(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })),
+    ccProjects: async () => ccGroup(r => /^[0-9]{3}(-|$)/.test(r.code) ? r.code.slice(0, 3) : null),
+    ccBuildings: async p => ccGroup(r => r.code.startsWith(p + '-') ? p + '-' + r.code.split('-')[1] : null),
     ccLookup: async codes => { const s = new Set(codes); return ccAll().filter(r => r.is_item && s.has(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })); },
     account: async () => 'Demo — البيانات محفوظة على الجهاز ده بس',
     logout: async () => {}

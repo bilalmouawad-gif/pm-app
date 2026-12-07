@@ -91,7 +91,10 @@ let projFilter = localStorage.getItem('pm_ct_proj') || '', kindFilter = '';
 
 // ================= projects =================
 async function ensureProjects() {
-  if (!projects) { try { projects = await S().ccProjects(); } catch { projects = []; } }
+  if (!projects || !projects.length) {
+    try { projects = (await S().ccProjects()) || []; }
+    catch (e) { projects = []; toast('مش قادر أجيب المشاريع من الدليل: ' + e.message); }
+  }
   // projects typed by hand in older requests
   for (const r of reqs) if (r.project_code && !projects.some(p => p.code === r.project_code))
     projects.push({ code: r.project_code, name_ar: r.project_name || r.project_code });
@@ -308,7 +311,7 @@ async function actSearch(q) {
   const m = new Map();
   for (const r of rows) {
     const a = actOf(r.code); if (!a) continue;
-    if (!m.has(a)) m.set(a, { a, name: String(r.name_ar).split('.').slice(2).join('.') || r.name_ar, n: 0 });
+    if (!m.has(a)) m.set(a, { a, name: String(r.name_ar).replace(/^.*?B\d+\s*[-.]\s*/i, '').trim() || r.name_ar, n: 0 });
     m.get(a).n++;
   }
   const out = [...m.values()].slice(0, 25);
