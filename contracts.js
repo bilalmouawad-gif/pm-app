@@ -18,6 +18,12 @@ const HEAD = ['TYPE', 'Cost Center Code', 'Cost Center Name', 'البيان', '�
 const WIDTHS = [30, 27.9, 46.9, 81.8, 7.1, 11.8, 11.2, 18.7, 27.9];
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
 const WD_NOTE = 'يتم سحب الاعمال من ';
+const LIBS = { h2c: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+  jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', zip: 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js' };
+// archive folders (same as the finished contract folders)
+const FOLDERS = [['Descoped Contracts', 'عقود المقاولين المسحوب منهم'], ['DWG', 'الرسومات (PDF / DWG)'], ['MTR', 'اعتماد الخامات'], ['Other', 'مرفقات أخرى']];
+const safeName = s => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+const fmtSize = b => b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.ceil(b / 1024)) + ' KB';
 
 // ---------- request kinds: form fields (from the old "نظام التعاقدات" site) ----------
 const SIGS6 = ['مهندس التعاقدات', 'مدير المشروع', 'مدير ادارة التكاليف', 'مدير الحصر والمستخلصات', 'مدير المكتب الفنى', 'المدير المالي'];
@@ -144,6 +150,7 @@ function renderList() {
       <div class="ct-card-act">
         <button class="btn small ghost" data-act="dup" title="نسخ">⧉</button>
         <button class="btn small ghost" data-act="xlsx" title="Excel">⬇</button>
+        <button class="btn small ghost" data-act="zip" title="ZIP">📦</button>
       </div></div>`;
   }).join('') : `<div class="empty"><b>📄</b>${reqs.length ? 'مفيش طلبات هنا' : 'مفيش طلبات لسه — دوس + وابدأ'}</div>`;
 }
@@ -180,7 +187,7 @@ async function openEditor(r) {
   clearAdd(true); sel = new Set(); qmap = {};
   window.scrollTo(0, 0);
   await ensureProjects();
-  renderHead(); renderMeta(); renderLines();
+  renderHead(); renderMeta(); renderFiles(); renderLines();
   await loadBuildings();
 }
 
@@ -414,16 +421,15 @@ async function duplicate(r) {
   delete c.id; delete c.created_at; delete c.updated_at; delete c.user_id;
   c.title = r.title ? r.title + ' (نسخة)' : ''; c.status = 'draft'; c.req_date = today();
   c.items = (c.items || []).map(it => ({ ...it, id: uid() }));
+  if (c.meta) c.meta.files = [];
   cur = null;
   await openEditor(c); await flush();
   toast('اتنسخ — غيّر اللي محتاجه');
 }
 
 // ================= Excel =================
-async function exportExcel(r) {
-  if (!(r.items || []).length) return toast('مفيش بنود');
-  toast('بجهز ملف الـ Excel…');
-  try { if (!window.ExcelJS) await loadScript(EXCELJS); } catch (e) { return toast(e.message); }
+async function buildXlsx(r) {
+  if (!window.ExcelJS) await loadScript(EXCELJS);
   const K = KIND(r.kind);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('BOQ', {
@@ -470,14 +476,27 @@ async function exportExcel(r) {
   for (let c = 1; c <= 9; c++) { const cell = ws.getRow(row).getCell(c); cell.border = border; cell.fill = grey; }
   ws.pageSetup.printArea = `A1:I${row}`;
 
-  const buf = await wb.xlsx.writeBuffer();
-  const name = (String(r.title || K.label).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'BOQ') + '.xlsx';
-  const file = new File([buf], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
-    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  return wb.xlsx.writeBuffer();
+}
+
+const reqName = r => safeName(r.title || '') || KIND(r.kind).label;
+async function exportExcel(r) {
+  if (!(r.items || []).length) return toast('مفيش بنود');
+  toast('بجهز ملف الـ Excel…');
+  deliver(new Blob([await buildXlsx(r)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), reqName(r) + '.xlsx');
+}
+
+// ---- hand a file to the user: share sheet on the phone (needs a fresh tap), download on desktop ----
+let readyFile = null;
+function deliver(blob, name) {
+  const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+  const mobile = /iPhone|iPad|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+  if (mobile && navigator.canShare && navigator.canShare({ files: [file] })) {
+    readyFile = file; $('#ct-ready-name').textContent = '✅ ' + name + ' (' + fmtSize(file.size) + ')'; $('#ct-ready').hidden = false; return;
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 15000);
+  toast('اتنزل: ' + name);
 }
 
 // ================= print / PDF: kind form + BOQ =================
@@ -499,8 +518,8 @@ function formHtml(r) {
     if (simple.length) h += kv(simple.map(f => [f.l, val(f), f.t === 'area' || f.w]));
     for (const f of s.f.filter(f => f.t === 'check')) {
       const on = m[f.k] || [];
-      h += `<table class="pf-tb"><tr><th>${esc(f.l)}</th><th class="n">مرفق / ✓</th><th class="n">غير مرفق</th></tr>${f.o.map(o =>
-        `<tr><td>${esc(o)}</td><td class="n">${on.includes(o) ? '✓' : ''}</td><td class="n">${on.includes(o) ? '' : '✗'}</td></tr>`).join('')}</table>`;
+      h += `<table class="pf-tb"><tr><th>${esc(f.l)}</th><th class="n">مرفق</th><th class="n">غير مرفق</th></tr>${f.o.map(o =>
+        `<tr><td>${esc(o)}</td><td class="n">${on.includes(o) ? '■' : '□'}</td><td class="n">${on.includes(o) ? '□' : '■'}</td></tr>`).join('')}</table>`;
     }
     for (const f of s.f.filter(f => f.t === 'companies')) {
       const cs = (m[f.k] || []).filter(c => c.name || c.person);
@@ -526,13 +545,156 @@ function boqHtml(r) {
     <tr class="tot"><td colspan="7">الإجمالى</td><td>${money(reqTotal(r))}</td><td></td></tr></tbody></table></div>`;
 }
 
-async function printReq(r) {
-  await flush();
-  $('#print-area').innerHTML = formHtml(r) + ((r.items || []).length ? boqHtml(r) : '');
-  document.body.classList.add('printing');
-  const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
-  window.addEventListener('afterprint', done);
-  setTimeout(() => window.print(), 50);
+const PDF_CSS = `
+.pdfpage{background:#fff;color:#000;direction:rtl;box-sizing:border-box;font-family:-apple-system,"SF Arabic","Segoe UI",Tahoma,Arial,sans-serif;line-height:1.35}
+.pdfpage.portrait{width:794px;padding:30px 34px;font-size:12px}
+.pdfpage.landscape{width:1123px;padding:22px 20px;font-size:10px}
+.pdfpage table{width:100%;border-collapse:collapse}
+.pdfpage th,.pdfpage td{border:1px solid #000;padding:4px 6px;vertical-align:middle}
+.pdfpage .pf-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.pdfpage .pf-head b{border:2px solid #000;padding:5px 9px;font-size:11px}
+.pdfpage .pf-head h1{margin:0;font-size:24px;text-decoration:underline}
+.pdfpage .pf-head span{font-size:12px;font-weight:700}
+.pdfpage h2{margin:8px 0 0;background:#d9d9d9;border:1px solid #000;border-bottom:0;text-align:center;font-size:13px;padding:4px}
+.pdfpage .pf-kv th{width:22%;background:#eee;text-align:right}
+.pdfpage .pf-kv td{text-align:right}
+.pdfpage .pf-tb th{background:#eee;text-align:center}
+.pdfpage .n{text-align:center;width:14%}
+.pdfpage .ltr{direction:ltr;text-align:center}
+.pdfpage .pf-sigs{display:grid;grid-template-columns:repeat(3,1fr)}
+.pdfpage .pf-sigs div{border:1px solid #000;min-height:72px;padding:4px;text-align:center;display:flex;flex-direction:column;justify-content:space-between}
+.pdfpage .pf-sigs span::before{content:"التوقيع";font-size:9px;color:#666}
+.pdfpage .boq-title{font-size:14px;text-align:center;margin:0 0 6px}
+.pdfpage table.boq th{background:#d9d9d9;font-weight:700;text-align:center}
+.pdfpage table.boq td{text-align:center}
+.pdfpage table.boq td.d{text-align:right}
+.pdfpage table.boq td.g,.pdfpage table.boq td.c{background:#e2efda}
+.pdfpage table.boq td.c{direction:ltr;white-space:nowrap}
+.pdfpage tr.tot td{font-weight:700;background:#d9d9d9}`;
+const boqRow = it => `<tr><td>${esc(it.type)}</td><td class="c">${esc(it.cc_code)}</td><td class="g">${esc(it.cc_name)}</td>
+  <td class="d">${esc(it.description)}</td><td>${esc(it.unit)}</td><td>${num(it.qty)}</td><td>${num(it.price)}</td>
+  <td>${money(lineTotal(it))}</td><td>${esc(it.note)}</td></tr>`;
+
+async function pdfLibs() {
+  if (!window.html2canvas) await loadScript(LIBS.h2c);
+  if (!window.jspdf) await loadScript(LIBS.jspdf);
+}
+function pageDiv(cls) { const d = document.createElement('div'); d.className = 'pdfpage ' + cls; $('#pdf-host').appendChild(d); return d; }
+const snap = el => html2canvas(el, { scale: 2, backgroundColor: '#ffffff', logging: false });
+
+// BOQ table split into A4-landscape pages (794px tall at 96dpi), header repeated on each page
+function boqPages(r) {
+  const K = KIND(r.kind), pages = [], LIM = 794;
+  const cols = `<colgroup>${WIDTHS.map(w => `<col style="width:${(w / 2.633).toFixed(2)}%">`).join('')}</colgroup>`;
+  let d, tb;
+  const start = first => {
+    d = pageDiv('landscape');
+    d.innerHTML = `${first ? `<div class="boq-title">جدول الكميات – BOQ — ${esc(K.label)} — ${esc(r.project_name || '')}</div>` : ''}
+      <table class="boq">${cols}<thead><tr>${HEAD.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody></tbody></table>`;
+    tb = d.querySelector('tbody'); pages.push(d);
+  };
+  const add = html => {
+    tb.insertAdjacentHTML('beforeend', html);
+    if (d.offsetHeight > LIM && tb.rows.length > 1) { tb.lastElementChild.remove(); start(false); tb.insertAdjacentHTML('beforeend', html); }
+  };
+  start(true);
+  for (const it of r.items || []) add(boqRow(it));
+  add(`<tr class="tot"><td colspan="7">الإجمالى</td><td>${money(reqTotal(r))}</td><td></td></tr>`);
+  return pages;
+}
+
+async function buildPdf(r, withForm) {
+  await pdfLibs();
+  const host = $('#pdf-host'); host.innerHTML = `<style>${PDF_CSS}</style>`;
+  const pages = [];
+  try {
+    if (withForm) {
+      const d = pageDiv('portrait'); d.innerHTML = formHtml(r);
+      const c = await snap(d), ph = Math.round(c.width * 297 / 210);
+      if (c.height <= ph * 1.3) pages.push({ c, land: false });            // fits (shrunk a little if needed)
+      else for (let y = 0; y < c.height; y += ph) {                      // long form: cut into pages
+        const h = Math.min(ph, c.height - y), part = document.createElement('canvas');
+        part.width = c.width; part.height = h; part.getContext('2d').drawImage(c, 0, y, c.width, h, 0, 0, c.width, h);
+        pages.push({ c: part, land: false });
+      }
+    }
+    if ((r.items || []).length) for (const d of boqPages(r)) pages.push({ c: await snap(d), land: true });
+  } finally { host.innerHTML = ''; }
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF({ unit: 'pt', format: 'a4', orientation: pages[0]?.land ? 'landscape' : 'portrait', compress: true });
+  pages.forEach((p, i) => {
+    if (i) pdf.addPage('a4', p.land ? 'landscape' : 'portrait');
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight();
+    const k = Math.min(W / p.c.width, H / p.c.height), w = p.c.width * k, h = p.c.height * k;
+    pdf.addImage(p.c.toDataURL('image/jpeg', 0.88), 'JPEG', (W - w) / 2, 0, w, h, undefined, 'FAST');
+  });
+  return pdf.output('blob');
+}
+
+let busy = false;
+const job = fn => async (...a) => {
+  if (busy) return toast('استنى… لسه بجهز الملف');
+  busy = true;
+  try { await fn(...a); } catch (e) { console.error(e); toast('خطأ: ' + e.message); } finally { busy = false; }
+};
+
+const exportPdf = job(async r => {
+  toast('بجهز الـ PDF…');
+  deliver(await buildPdf(r, true), reqName(r) + '.pdf');
+});
+
+// ZIP = folder named after the request: <name>.pdf (form + BOQ), BOQ .pdf, BOQ .xlsx, Descoped Contracts/, DWG/, MTR/
+const exportZip = job(async r => {
+  toast('بجهز الأرشيف…');
+  if (!window.JSZip) await loadScript(LIBS.zip);
+  const root = reqName(r), zip = new JSZip(), z = zip.folder(root);
+  z.file(root + '.pdf', await buildPdf(r, true));
+  if ((r.items || []).length) {
+    toast('بجهز BOQ…');
+    z.file('BOQ .pdf', await buildPdf(r, false));
+    z.file('BOQ .xlsx', await buildXlsx(r));
+  }
+  for (const [f] of FOLDERS.slice(0, 3)) z.folder(f);
+  const files = (r.meta && r.meta.files) || [];
+  let i = 0;
+  for (const f of files) {
+    toast(`بجيب المرفقات ${++i}/${files.length}…`);
+    const dir = z.folder(f.folder);
+    let n = safeName(f.name) || 'file';
+    while (dir.file(n)) n = n.replace(/(\.[^.]*)?$/, ' (2)$1');
+    dir.file(n, await S().fileGet(f.key));
+  }
+  deliver(await zip.generateAsync({ type: 'blob', mimeType: 'application/zip' }), root + '.zip');
+});
+
+// ---- attachments (they become the ZIP folders) ----
+function renderFiles() {
+  const fs = cur.meta.files || [];
+  $('#ct-files-cnt').textContent = fs.length ? `${fs.length} ملف` : '';
+  $('#ct-files').innerHTML = FOLDERS.map(([f, l]) => {
+    const mine = fs.filter(x => x.folder === f);
+    return `<div class="ct-fold"><div class="ct-fold-h"><span><b>📁 ${esc(f)}</b><small>${esc(l)}</small></span>
+      <button type="button" class="btn small" data-up="${esc(f)}">+ ملفات</button></div>
+      ${mine.map(x => `<div class="ct-file"><span>${esc(x.name)}</span><small>${fmtSize(x.size || 0)}</small><button type="button" class="x" data-fdel="${esc(x.key)}" aria-label="حذف">✕</button></div>`).join('')}</div>`;
+  }).join('') + '<p class="hint">الملفات بتترفع على حسابك وبتتحط في فولدرها جوه الـ ZIP. أقصى حجم للملف 50MB.</p>';
+}
+
+async function uploadFiles(folder, list) {
+  if (!list.length) return;
+  await flush();                                  // request needs an id first
+  if (!cur.id) return toast('احفظ الطلب الأول');
+  cur.meta.files ||= [];
+  let i = 0;
+  for (const file of list) {
+    toast(`برفع ${++i}/${list.length}: ${file.name}`);
+    const ext = (file.name.match(/\.[A-Za-z0-9]{1,6}$/) || [''])[0];
+    try {
+      const key = await S().filePut(`${cur.id}/${folder.replace(/\s+/g, '_')}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`, file);
+      cur.meta.files.push({ folder, name: file.name, key, size: file.size });
+      renderFiles(); queueSave();
+    } catch (e) { toast(`ما اترفعش ${file.name}: ${e.message}`); return; }
+  }
+  toast(`اترفع ${list.length} ملف`);
 }
 
 // ================= import an existing BOQ sheet =================
@@ -600,13 +762,31 @@ function wire() {
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'dup') duplicate(r);
     else if (act === 'xlsx') exportExcel(r);
+    else if (act === 'zip') exportZip(r);
     else openEditor(r);
   };
 
   // editor top
   $('#ct-back').onclick = back;
   $('#ct-xlsx').onclick = () => exportExcel({ ...cur, title: cur.title || autoTitle() });
-  $('#ct-print').onclick = () => printReq({ ...cur, title: cur.title || autoTitle() });
+  $('#ct-print').onclick = async () => { await flush(); exportPdf({ ...cur, title: cur.title || autoTitle() }); };
+  $('#ct-zip').onclick = async () => { await flush(); exportZip({ ...cur, title: cur.title || autoTitle() }); };
+  $('#ct-ready-btn').onclick = async () => {
+    if (!readyFile) return;
+    try { await navigator.share({ files: [readyFile], title: readyFile.name }); $('#ct-ready').hidden = true; }
+    catch (e) { if (e.name !== 'AbortError') toast('المشاركة ما نفعتش: ' + e.message); }
+  };
+  $('#ct-ready-x').onclick = () => { $('#ct-ready').hidden = true; readyFile = null; };
+  let upFolder = '';
+  $('#ct-files').onclick = async e => {
+    const up = e.target.closest('[data-up]');
+    if (up) { upFolder = up.dataset.up; $('#ct-file-in').click(); return; }
+    const del = e.target.closest('[data-fdel]'); if (!del) return;
+    const f = (cur.meta.files || []).find(x => x.key === del.dataset.fdel); if (!f || !confirm(`تمسح ${f.name}؟`)) return;
+    try { await S().fileDel(f.key); } catch { /* already gone */ }
+    cur.meta.files = cur.meta.files.filter(x => x !== f); renderFiles(); queueSave();
+  };
+  $('#ct-file-in').onchange = e => { const l = [...e.target.files]; e.target.value = ''; uploadFiles(upFolder, l); };
   $('#ct-more').onclick = () => { $('#ct-menu').hidden = !$('#ct-menu').hidden; };
   $('#ct-import').onclick = () => $('#ct-import-file').click();
   $('#ct-import-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; $('#ct-menu').hidden = true; if (f) importBOQ(f); };
@@ -619,6 +799,7 @@ function wire() {
   $('#ct-del').onclick = async () => {
     if (!confirm('تمسح الطلب ده نهائي؟')) return;
     clearTimeout(saveTimer); await chain;
+    for (const f of cur.meta.files || []) { try { await S().fileDel(f.key); } catch { /* ignore */ } }
     try { if (cur.id) await S().reqDelete(cur.id); reqs = reqs.filter(x => x.id !== cur.id); cur = null; renderList(); toast('اتمسح'); }
     catch (e) { toast('خطأ: ' + e.message); }
   };

@@ -94,8 +94,30 @@ function cloudStore(sb, cfg) {
       return out;
     },
     account: async () => (await sb.auth.getUser()).data.user?.email || '',
+    // ---- contract attachments (Supabase Storage, private bucket, patch 08) ----
+    filePut: async (path, file) => {
+      const key = `${await uid()}/${path}`;
+      const { error } = await sb.storage.from('contract-files').upload(key, file, { upsert: true, contentType: file.type || 'application/octet-stream' });
+      if (error) throw new Error(error.message); return key;
+    },
+    fileGet: async key => { const { data, error } = await sb.storage.from('contract-files').download(key); if (error) throw new Error(error.message); return data; },
+    fileDel: async key => { const { error } = await sb.storage.from('contract-files').remove([key]); if (error) throw new Error(error.message); },
     logout: () => sb.auth.signOut()
   };
+}
+
+// demo attachments: IndexedDB key/value
+function idb(op, key, val) {
+  return new Promise((res, rej) => {
+    const o = indexedDB.open('pm_files', 1);
+    o.onupgradeneeded = () => o.result.createObjectStore('f');
+    o.onerror = () => rej(o.error);
+    o.onsuccess = () => {
+      const tx = o.result.transaction('f', op === 'get' ? 'readonly' : 'readwrite');
+      const st = tx.objectStore('f'), r = op === 'put' ? st.put(val, key) : st[op](key);
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    };
+  });
 }
 
 function demoStore() {
@@ -171,6 +193,9 @@ function demoStore() {
     ccBuildings: async p => ccGroup(r => r.code.startsWith(p + '-') ? p + '-' + r.code.split('-')[1] : null),
     ccLookup: async codes => { const s = new Set(codes); return ccAll().filter(r => r.is_item && s.has(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })); },
     account: async () => 'Demo — البيانات محفوظة على الجهاز ده بس',
+    filePut: async (path, file) => { await idb('put', path, file); return path; },
+    fileGet: async key => { const f = await idb('get', key); if (!f) throw new Error('الملف مش موجود'); return f; },
+    fileDel: async key => idb('delete', key),
     logout: async () => {}
   };
 }

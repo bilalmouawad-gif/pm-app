@@ -257,3 +257,19 @@ dialog#sheet::backdrop { background: rgba(10,20,30,.45); }
   .pf-sigs div { border: 1px solid #000; padding: 4pt; min-height: 48pt; display: flex; flex-direction: column; justify-content: space-between; text-align: center; }
   .pf-sigs span::before { content: "التوقيع: ................"; font-size: 8pt; color: #555; }
 }
+
+/* ---------- contracts v3: PDF/ZIP export, attachments ---------- */
+#pdf-host { position: fixed; left: -30000px; top: 0; pointer-events: none; }
+#ct-ready { position: fixed; left: .6rem; right: .6rem; bottom: calc(4.6rem + var(--safe-b)); z-index: 30; display: flex; align-items: center; gap: .5rem;
+  background: #1f2a36; color: #fff; border-radius: 14px; padding: .55rem .7rem; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+#ct-ready span { flex: 1; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ct-ready .x { background: rgba(255,255,255,.15); color: #fff; }
+.ct-top-actions .btn.primary { padding-inline: .6rem; }
+.ct-fold { border: 1px solid var(--line); border-radius: 12px; padding: .5rem .6rem; margin-top: .5rem; }
+.ct-fold-h { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.ct-fold-h span { display: flex; flex-direction: column; }
+.ct-fold-h small { color: var(--muted); font-size: .75rem; }
+.ct-file { display: grid; grid-template-columns: 1fr auto 28px; gap: .4rem; align-items: center; padding: .35rem 0; border-top: 1px dashed var(--line); font-size: .85rem; }
+.ct-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-file small { color: var(--muted); }
+.ct-file .x { width: 26px; height: 26px; font-size: .75rem; }

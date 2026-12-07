@@ -104,7 +104,8 @@
           <span class="muted" id="ct-saved"></span>
           <div class="ct-top-actions">
             <button class="btn small" id="ct-xlsx">Excel ⬇</button>
-            <button class="btn small" id="ct-print">PDF 🖨</button>
+            <button class="btn small" id="ct-print">PDF ⬇</button>
+            <button class="btn small primary" id="ct-zip">📦 ZIP</button>
             <button class="btn small ghost" id="ct-more" aria-label="المزيد">⋯</button>
           </div>
         </div>
@@ -139,6 +140,13 @@
 
         <!-- per-kind form (team, original contract, reasons, documents…) -->
         <div id="ct-meta"></div>
+
+        <!-- attachments: become the folders of the ZIP archive -->
+        <details class="card pad ct-sec" id="ct-files-sec">
+          <summary><b>🗂 مرفقات الأرشيف (فولدرات الـ ZIP)</b><span class="muted" id="ct-files-cnt"></span></summary>
+          <div id="ct-files"></div>
+          <input type="file" id="ct-file-in" multiple hidden>
+        </details>
 
         <!-- fast add: one item × many buildings -->
         <details class="card pad ct-add" id="ct-add" open>
@@ -277,6 +285,8 @@
 <datalist id="dl-people"></datalist>
 <datalist id="dl-contractors"></datalist>
 <div id="print-area"></div>
+<div id="ct-ready" hidden><span id="ct-ready-name"></span><button class="btn small primary" id="ct-ready-btn">📤 مشاركة / حفظ</button><button class="x" id="ct-ready-x" aria-label="إغلاق">✕</button></div>
+<div id="pdf-host" aria-hidden="true"></div>
 
 <div id="toast" role="status"></div>
 
