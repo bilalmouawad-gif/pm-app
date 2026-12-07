@@ -57,14 +57,15 @@ function cloudStore(sb, cfg) {
       const { count, error } = await sb.from('cost_centers').select('id', { count: 'exact', head: true });
       if (error) throw new Error(error.message); return count || 0;
     },
-    ccSearch: async q => {
+    ccSearch: async (q, prefix, limit = 30) => {
       let req = sb.from('cost_centers').select('code,name_ar,name_en').eq('is_item', true);
+      if (prefix) req = req.like('code', prefix + '-%');
       for (const w of q.split(/\s+/).filter(Boolean).slice(0, 4)) {
         // strip PostgREST syntax chars; '_' = any single char, so أ/ا, ة/ه, ى/ي all match
         const p = w.replace(/[,()%*\\:"]/g, '').replace(/[اأإآةهىي]/g, '_');
         if (p) req = req.or(`code.ilike.%${p}%,name_ar.ilike.%${p}%,name_en.ilike.%${p}%`);
       }
-      return chk(await req.order('code').limit(30));
+      return chk(await req.order('code').limit(limit));
     },
     ccReplace: async (rows, progress) => {
       const me = await uid();
@@ -78,7 +79,8 @@ function cloudStore(sb, cfg) {
     reqList: async () => chk(await sb.from('contract_requests').select('*').order('updated_at', { ascending: false })),
     reqSave: async r => {
       const row = { title: r.title, contractor: r.contractor, project_code: r.project_code, project_name: r.project_name,
-        status: r.status, note: r.note, req_date: r.req_date || null, items: r.items };
+        status: r.status, note: r.note, req_date: r.req_date || null, items: r.items,
+        kind: r.kind || 'contract', meta: r.meta || {} };
       return r.id ? chk(await sb.from('contract_requests').update(row).eq('id', r.id).select().single())
                   : chk(await sb.from('contract_requests').insert(row).select().single());
     },
@@ -128,13 +130,13 @@ function demoStore() {
       return late.length ? `عندك ${late.length} مهام متأخرة. ` + late.map(t => `${t.title}${t.site ? ' في ' + t.site : ''}، متأخرة ${daysBetween(t.due_date, today())} يوم`).join('. ') + '.' : 'مفيش مهام متأخرة. عاش!';
     },
     ccCount: async () => ccAll().length,
-    ccSearch: async q => {
+    ccSearch: async (q, prefix, limit = 30) => {
       const ws = norm(q).split(/\s+/).filter(Boolean);
       const out = [];
       for (const r of ccAll()) {
-        if (!r.is_item) continue;
+        if (!r.is_item || (prefix && !r.code.startsWith(prefix + '-'))) continue;
         const h = norm(r.code + ' ' + r.name_ar + ' ' + r.name_en);
-        if (ws.every(w => h.includes(w))) { out.push(r); if (out.length >= 30) break; }
+        if (ws.every(w => h.includes(w))) { out.push(r); if (out.length >= limit) break; }
       }
       return out;
     },

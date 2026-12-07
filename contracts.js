@@ -1,8 +1,9 @@
 /* PM-App — contracts module (طلبات التعاقد / BOQ).
-   One request = header + items[] ; an item = one cost-center line:
-   {id, type, cc_code, cc_name, description, unit, qty, price, note}
-   Fast entry: one description/price × many buildings -> many lines.
-   Export: Excel in the exact "BOQ" sheet format, or print/PDF. */
+   One request = kind + project + header + meta (the kind's form) + items[].
+   kind: contract | addendum | withdraw | escalation
+   item = one cost-center line {id, type, cc_code, cc_name, description, unit, qty, price, note}
+   Everything (buildings, activity search, old-items library) is scoped to the request's project.
+   Output: Excel "BOQ" sheet in the contracts format, and a print/PDF = kind form + BOQ. */
 (() => {
 'use strict';
 const PM = window.PM;
@@ -16,6 +17,62 @@ const STAT = { draft: ['مسودة', ''], sent: ['اتبعت', 'prog'], approved
 const HEAD = ['TYPE', 'Cost Center Code', 'Cost Center Name', 'البيان', 'الوحدة', 'الكمية', 'السعر الجديد', 'الإجمالى', 'ملاحـظـــــــــــــات'];
 const WIDTHS = [30, 27.9, 46.9, 81.8, 7.1, 11.8, 11.2, 18.7, 27.9];
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+const WD_NOTE = 'يتم سحب الاعمال من ';
+
+// ---------- request kinds: form fields (from the old "نظام التعاقدات" site) ----------
+const SIGS6 = ['مهندس التعاقدات', 'مدير المشروع', 'مدير ادارة التكاليف', 'مدير الحصر والمستخلصات', 'مدير المكتب الفنى', 'المدير المالي'];
+const team = (p, who) => ['معماري', 'دراسات تربه', 'إنشائي', 'بنيه تحتيه', 'كهروميكانيكي', 'عام']
+  .map((x, i) => ({ k: `${p}${i}`, l: `${who} – ${x}`, s: 1 }));
+const KINDS = {
+  contract: { label: 'طلب تعاقد', icon: '📋', hint: 'أعمال جديدة لمقاول', who: 'المقاول (لو معروف)',
+    cost: 'التكلفة (إجمالي جدول الكميات)', sigs: SIGS6, secs: [
+      { t: '📌 بيانات عامة', f: [{ k: 'address', l: 'عنوان المشروع', s: 1, w: 1 }, { k: 'scope', l: 'الأعمال (نطاق العمل)', t: 'area' },
+        { k: 'duration', l: 'مدة التنفيذ المطلوبة', ph: 'مثال: 3 شهور' }, { k: 'site_ready', l: 'تاريخ جاهزية الموقع', t: 'date' }] },
+      { t: '👷 فريق العمل بالمشروع', f: [{ k: 'owner', l: 'الشركة المالكة', s: 1, w: 1 }, ...team('d', 'استشاري التصميم'), ...team('s', 'استشاري الإشراف')] },
+      { t: '📄 وصف البند – Fact Sheet', f: [{ k: 'general', l: 'وصف عام', t: 'area' }, { k: 'place', l: 'مكان المبنى – العدد' },
+        { k: 'area', l: 'المساحة', ph: 'مثال: 12,900 م²' }] },
+      { t: '📁 المستندات المرفقة', f: [{ k: 'issue', l: 'إصدار المستندات', t: 'sel', o: ['For Construction', 'For Tender'] },
+        { k: 'mat_appr', l: 'اعتماد الخامات – رقم الاعتماد' },
+        { k: 'docs', l: 'المستندات', t: 'check', o: ['الرسومات التصميمية المعتمدة', 'الرسومات التنفيذية المعتمدة', 'جداول الكميات', 'المواصفات الفنية المعتمدة', 'تقرير التربه'] }] },
+      { t: '🏢 الشركات المرشحة من إدارة المشروع', f: [{ k: 'companies', t: 'companies' }] }] },
+  addendum: { label: 'ملحق تعاقد', icon: '📎', hint: 'زيادة أو تعديل على عقد قائم', who: 'إسم المقاول',
+    cost: 'قيمة ملحق التعاقد (إجمالي جدول الكميات)', sigs: SIGS6, secs: [
+      { t: '📌 بيانات عامة', f: [{ k: 'owner', l: 'إسم الشركة المالكة', s: 1, w: 1 }] },
+      { t: '📜 بيانات العقد الأصلي', f: [{ k: 'contract_name', l: 'إسم العقد', w: 1 }, { k: 'contract_date', l: 'تاريخ التعاقد', t: 'date' },
+        { k: 'contract_value', l: 'إجمالي قيمة الأعمال', t: 'num' }, { k: 'contract_dur', l: 'مدة تنفيذ العقد', ph: 'مثال: 2 شهر' },
+        { k: 'site_ready', l: 'تاريخ جاهزية الموقع', t: 'date' }] },
+      { t: '📋 أسباب ملحق التعاقد', f: [{ k: 'reasons', l: 'علّم على السبب', t: 'check',
+        o: ['كميات إضافية', 'أعمال إضافية', 'تعديل مواصفات', 'إلغاء أعمال', 'تعديل بند من بنود العقد', 'تعديل أسعار', 'أسباب أخرى'] },
+        { k: 'reason_desc', l: 'وصف البند التعاقدي مع بيان السبب', t: 'area' }] },
+      { t: '📝 بيانات ملحق التعاقد', f: [{ k: 'add_no', l: 'رقم ملحق التعاقد' }, { k: 'duration', l: 'مدة التنفيذ المطلوبة' },
+        { k: 'add_desc', l: 'وصف ملحق العقد', t: 'area' }] },
+      { t: '📁 المستندات المرفقة', f: [{ k: 'docs', l: 'المستندات', t: 'check',
+        o: ['العقد الأصلي', 'آخر عقد أو ملحق', 'الأمر التغييري (V.O) معتمد من مدير المشروع', 'جداول الكميات', 'الرسومات التنفيذية المعتمدة', 'اعتماد الخامات'] }] }] },
+  withdraw: { label: 'طلب سحب أعمال', icon: '↩️', hint: 'سحب أعمال من مقاول وإسنادها لمقاول تاني', who: 'المقاول المسند إليه الأعمال',
+    cost: 'قيمة الأعمال المسحوبة (إجمالي جدول الكميات)', sigs: SIGS6, secs: [
+      { t: '↩️ بيانات سحب الأعمال', f: [{ k: 'from', l: 'المقاول المسحوب منه الأعمال', w: 1, list: 1 },
+        { k: 'from_contract', l: 'عقد / ملحق المقاول المسحوب منه' }, { k: 'from_date', l: 'تاريخ التعاقد', t: 'date' },
+        { k: 'reason', l: 'سبب السحب', t: 'area' }, { k: 'scope', l: 'الأعمال المسحوبة (نطاق العمل)', t: 'area' },
+        { k: 'start', l: 'تاريخ بدء التنفيذ', t: 'date' }, { k: 'duration', l: 'مدة التنفيذ المطلوبة' }] },
+      { t: '📁 المستندات المرفقة', f: [{ k: 'docs', l: 'المستندات', t: 'check',
+        o: ['عقد المقاول المسحوب منه الأعمال', 'إنذار / مخاطبة المقاول', 'حصر الأعمال المنفذة حتى تاريخه', 'جدول كميات الأعمال المسحوبة', 'موافقة مدير المشروع'] }] }] },
+  escalation: { label: 'طلب علاوة أسعار', icon: '💰', hint: 'زيادة أسعار على الأعمال المتبقية', who: 'المقاول طالب العلاوة',
+    cost: 'قيمة الأعمال المتبقية (إجمالي جدول الكميات)', sigs: ['مدير المكتب الفني', 'مدير قسم الحصر والمستخلصات', 'مدير المشروع', 'مدير التنفيذ'], secs: [
+      { t: '📌 بيانات المشروع والتعاقد', f: [{ k: 'field', l: 'مجال الاعمال' }, { k: 'scope', l: 'نطاق الاعمال' },
+        { k: 'contract_date', l: 'تاريخ التعاقد الاصلي', t: 'date' }, { k: 'contract_dur', l: 'مده تنفيذ العقد الاصلي' },
+        { k: 'last_add_date', l: 'تاريخ اخر ملحق تعاقد', t: 'date' }, { k: 'last_add_no', l: 'رقم اخر ملحق تعاقد' },
+        { k: 'adds_dur', l: 'مجموع مدد تنفيذ ملاحق العقود' }, { k: 'apply_date', l: 'تاريخ تطبيق العلاوة المقترحة', t: 'date' }] },
+      { t: '💰 أسباب العلاوة', f: [{ k: 'reason', l: 'سبب مطالبة المقاول بعلاوة الاسعار', t: 'area' },
+        { k: 'percent', l: 'نسبة العلاوة المقترحة %', t: 'num' }, { k: 'ir_works', l: 'تاريخ اخر IR يخص الاعمال محل التعاقد', t: 'date' },
+        { k: 'ir_prev', l: 'تاريخ اخر IR يخص الاعمال التي تسبق البنود', t: 'date' }, { k: 'delay', l: 'اسباب التاخر (إن وجد)', t: 'area' }] },
+      { t: '📎 المرفقات', f: [{ k: 'docs', l: 'المرفقات', t: 'check',
+        o: ['العقود والملاحق السابقة الخاصة بالاعمال محل طلب العلاوة', 'جدول كميات الاعمال المنفذة حتى تاريخ المطالبة بالعلاوة',
+          'جدول كميات الاعمال المتبقية التي سيتم تطبيق العلاوة عليها', 'اعتماد الاستشاري للوحات الورشة', 'اعتماد الاستشاري للخامات',
+          'مطالبة كتابية من المقاول بعلاوة السعر'] }] }] }
+};
+const KIND = k => KINDS[k] || KINDS.contract;
+const STICKY = [...new Set(Object.values(KINDS).flatMap(K => K.secs.flatMap(s => s.f.filter(f => f.s).map(f => f.k))))];
+const company = () => localStorage.getItem('pm_company') || 'شركة الخليل للتجارة والمقاولات';
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
@@ -26,30 +83,58 @@ const actOf = code => String(code || '').split('-').slice(2).join('-');
 const bldOf = code => String(code || '').split('-')[1] || '';
 const isBld = b => /^\d{2}$/.test(b) && b !== '00';
 const gkey = it => norm(it.description).replace(/\s+/g, ' ').trim() + '|' + norm(it.unit);
+const fmtD = s => s && /^\d{4}-\d\d-\d\d$/.test(s) ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : (s || '');
 
 let reqs = [], cur = null, projects = null, blds = [], sel = new Set(), qmap = {};
 let saveTimer, chain = Promise.resolve(), wired = false;
+let projFilter = localStorage.getItem('pm_ct_proj') || '', kindFilter = '';
+
+// ================= projects =================
+async function ensureProjects() {
+  if (!projects) { try { projects = await S().ccProjects(); } catch { projects = []; } }
+  // projects typed by hand in older requests
+  for (const r of reqs) if (r.project_code && !projects.some(p => p.code === r.project_code))
+    projects.push({ code: r.project_code, name_ar: r.project_name || r.project_code });
+  return projects;
+}
+const projName = c => (projects || []).find(p => p.code === c)?.name_ar || c;
+const projOpts = (selected, blankLabel) => `<option value="">${blankLabel}</option>` +
+  (projects || []).map(p => `<option value="${esc(p.code)}"${p.code === selected ? ' selected' : ''}>${esc(p.code)} — ${esc(p.name_ar)}</option>`).join('') +
+  `<option value="__manual">✎ كود مشروع يدوي…</option>`;
+
+function manualProject() {
+  const code = (prompt('كود المشروع (مثلاً 112)') || '').trim();
+  if (!code) return null;
+  const name = (prompt('اسم المشروع') || '').trim() || code;
+  if (!projects.some(p => p.code === code)) projects.push({ code, name_ar: name });
+  return code;
+}
 
 // ================= list =================
 async function show() {
   if (!wired) wire();
   if (cur) return;                      // editor open: stay there
   try { reqs = await S().reqList(); } catch (e) { toast('خطأ: ' + e.message); reqs = []; }
+  await ensureProjects();
   renderList();
 }
 
 function renderList() {
   $('#ct-listview').hidden = false; $('#ct-editor').hidden = true;
+  $('#ct-proj-filter').innerHTML = projOpts(projFilter, 'كل المشاريع').replace(/<option value="__manual">.*?<\/option>/, '');
+  $('#ct-kind-filter').innerHTML = [['', 'الكل'], ...Object.entries(KINDS).map(([k, K]) => [k, `${K.icon} ${K.label}`])]
+    .map(([k, l]) => `<button type="button" class="chip${kindFilter === k ? ' on' : ''}" data-kf="${k}">${l}</button>`).join('');
   const q = norm($('#ct-q').value.trim());
-  const rows = reqs.filter(r => !q || norm([r.title, r.contractor, r.project_name, r.project_code,
-    ...(r.items || []).map(i => i.description)].join(' ')).includes(q));
-  $('#dl-contractors').innerHTML = [...new Set(reqs.map(r => r.contractor).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
+  const rows = reqs.filter(r => (!projFilter || r.project_code === projFilter) && (!kindFilter || (r.kind || 'contract') === kindFilter) &&
+    (!q || norm([r.title, r.contractor, r.project_name, JSON.stringify(r.meta || {}), ...(r.items || []).map(i => i.description)].join(' ')).includes(q)));
+  $('#dl-contractors').innerHTML = [...new Set(reqs.flatMap(r => [r.contractor, r.meta?.from]).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
   $('#ct-list').innerHTML = rows.length ? rows.map(r => {
-    const [lbl, cls] = STAT[r.status] || STAT.draft;
-    return `<div class="card ct-card" data-id="${esc(r.id)}">
+    const [lbl, cls] = STAT[r.status] || STAT.draft, K = KIND(r.kind);
+    return `<div class="card ct-card k-${esc(r.kind || 'contract')}" data-id="${esc(r.id)}">
       <div class="t-body" data-act="open">
+        <div class="ct-kind-line">${K.icon} ${K.label}${r.kind === 'addendum' && r.meta?.add_no ? ' رقم ' + esc(r.meta.add_no) : ''}</div>
         <div class="t-title">${esc(r.title || 'طلب بدون اسم')}</div>
-        <div class="meta">${r.contractor ? `<span>👷 ${esc(r.contractor)}</span>` : ''}${r.project_name || r.project_code ? `<span>🏗 ${esc(r.project_name || r.project_code)}</span>` : ''}
+        <div class="meta">${r.contractor ? `<span>👷 ${esc(r.contractor)}</span>` : ''}${!projFilter && r.project_code ? `<span>🏗 ${esc(r.project_name || r.project_code)}</span>` : ''}
           <span>${(r.items || []).length} سطر</span><b>${money(reqTotal(r))}</b>
           <span class="badge ${cls}">${lbl}</span>${r.req_date ? `<span>${esc(PM.fmtDate(r.req_date))}</span>` : ''}</div>
       </div>
@@ -57,37 +142,92 @@ function renderList() {
         <button class="btn small ghost" data-act="dup" title="نسخ">⧉</button>
         <button class="btn small ghost" data-act="xlsx" title="Excel">⬇</button>
       </div></div>`;
-  }).join('') : `<div class="empty"><b>📄</b>${reqs.length ? 'مفيش نتايج' : 'مفيش طلبات تعاقد لسه — دوس + وابدأ'}</div>`;
+  }).join('') : `<div class="empty"><b>📄</b>${reqs.length ? 'مفيش طلبات هنا' : 'مفيش طلبات لسه — دوس + وابدأ'}</div>`;
+}
+
+function openPick() {
+  $('#ct-pick').hidden = false; $('#ct-pick-err').textContent = '';
+  $('#ct-pick-proj').innerHTML = projOpts(projFilter, '— اختار المشروع —');
+  $('#ct-kinds').innerHTML = Object.entries(KINDS).map(([k, K]) =>
+    `<button type="button" class="ct-kind-btn" data-k="${k}"><i>${K.icon}</i><b>${K.label}</b><small>${K.hint}</small></button>`).join('');
+  if (!projects.length) $('#ct-pick-err').textContent = 'دليل مراكز التكلفة مش مرفوع — ارفعه من الإعدادات علشان المشاريع والعمارات تظهر، أو اختار "كود مشروع يدوي".';
+  window.scrollTo(0, 0);
+}
+
+function blank(kind, pc) {
+  const meta = {};
+  const last = reqs.find(r => r.project_code === pc && r.meta);   // reqs is newest-first
+  if (last) for (const k of STICKY) if (last.meta[k]) meta[k] = last.meta[k];
+  return { kind, title: '', contractor: '', project_code: pc, project_name: projName(pc), status: 'draft', note: '',
+    req_date: today(), items: [], meta };
 }
 
 // ================= editor =================
-function blank() {
-  return { title: '', contractor: '', project_code: '', project_name: '', status: 'draft', note: '', req_date: today(), items: [] };
-}
-
 async function openEditor(r) {
   cur = JSON.parse(JSON.stringify(r));
+  cur.kind = cur.kind || 'contract'; cur.meta = cur.meta || {};
   cur.items = (cur.items || []).map(it => ({ ...it, id: it.id || uid() }));
+  $('#ct-pick').hidden = true;
   $('#ct-listview').hidden = true; $('#ct-editor').hidden = false; $('#ct-menu').hidden = true;
   $('#ct-title').value = cur.title || ''; $('#ct-contractor').value = cur.contractor || '';
   $('#ct-status').value = cur.status || 'draft'; $('#ct-date').value = cur.req_date || '';
   $('#ct-note').value = cur.note || ''; $('#ct-saved').textContent = cur.id ? '' : 'جديد';
+  $('#ct-kind').innerHTML = Object.entries(KINDS).map(([k, K]) => `<option value="${k}">${K.icon} ${K.label}</option>`).join('');
+  $('#ct-kind').value = cur.kind;
   clearAdd(true); sel = new Set(); qmap = {};
   window.scrollTo(0, 0);
-  renderLines();
-  await loadProjects();
+  await ensureProjects();
+  renderHead(); renderMeta(); renderLines();
   await loadBuildings();
 }
 
-async function loadProjects() {
-  if (!projects) { try { projects = await S().ccProjects(); } catch { projects = []; } }
-  const opts = projects.map(p => `<option value="${esc(p.code)}">${esc(p.code)} — ${esc(p.name_ar)}</option>`);
-  if (cur.project_code && !projects.some(p => p.code === cur.project_code))
-    opts.unshift(`<option value="${esc(cur.project_code)}">${esc(cur.project_code)} — ${esc(cur.project_name)}</option>`);
-  $('#ct-project').innerHTML = `<option value="">— اختار —</option>${opts.join('')}<option value="__manual">✎ كود مشروع يدوي…</option>`;
-  $('#ct-project').value = cur.project_code || '';
+function renderHead() {
+  const K = KIND(cur.kind);
+  $('#ct-kind-pill').textContent = `${K.icon} ${K.label}`;
+  $('#ct-proj-name').textContent = cur.project_code ? `${cur.project_code} — ${cur.project_name || projName(cur.project_code)}` : 'اختار المشروع';
+  $('#ct-who').textContent = K.who;
+  $('#ct-project').innerHTML = projOpts(cur.project_code, '— اختار —');
 }
 
+function autoTitle() {
+  const K = KIND(cur.kind), m = cur.meta;
+  const extra = cur.kind === 'addendum' && m.add_no ? ` رقم ${m.add_no}` : cur.kind === 'withdraw' && m.from ? ` من ${m.from}` : '';
+  return [K.label + extra, cur.contractor, cur.project_name].filter(Boolean).join(' – ');
+}
+
+// ---- per-kind form ----
+function fieldHtml(f) {
+  const v = cur.meta[f.k];
+  if (f.t === 'area') return `<label class="w">${esc(f.l)}<textarea data-m="${f.k}" rows="2">${esc(v || '')}</textarea></label>`;
+  if (f.t === 'sel') return `<label>${esc(f.l)}<select data-m="${f.k}"><option value=""></option>${f.o.map(o => `<option${v === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+  if (f.t === 'check') return `<div class="w ct-checks"><span>${esc(f.l)}</span>${f.o.map(o => `<label class="ck"><input type="checkbox" data-mc="${f.k}" value="${esc(o)}"${(v || []).includes(o) ? ' checked' : ''}><span>${esc(o)}</span></label>`).join('')}</div>`;
+  if (f.t === 'companies') return `<div class="w">${(v || []).map((c, i) => `<div class="ct-co" data-i="${i}">
+      <input data-cf="name" placeholder="اسم الشركة" value="${esc(c.name || '')}"><input data-cf="person" placeholder="اسم الشخص" value="${esc(c.person || '')}">
+      <input data-cf="mobile" inputmode="tel" dir="ltr" placeholder="موبايل" value="${esc(c.mobile || '')}"><input data-cf="email" type="email" dir="ltr" placeholder="إيميل" value="${esc(c.email || '')}">
+      <button type="button" class="x" data-co-del="${i}" aria-label="حذف">✕</button></div>`).join('')}
+      <button type="button" class="btn small" data-co-add>+ إضافة شركة</button></div>`;
+  const type = f.t === 'date' ? 'date' : f.t === 'num' ? 'number' : 'text';
+  return `<label class="${f.w ? 'w' : ''}">${esc(f.l)}<input data-m="${f.k}" type="${type}"${f.t === 'num' ? ' inputmode="decimal" step="any"' : ''}${f.list ? ' list="dl-contractors"' : ''} placeholder="${esc(f.ph || '')}" value="${esc(v ?? '')}"></label>`;
+}
+const filled = f => { const v = cur.meta[f.k]; return Array.isArray(v) ? v.length > 0 : v !== undefined && v !== ''; };
+
+function renderMeta() {
+  const K = KIND(cur.kind), isNew = !cur.id;
+  $('#ct-meta').innerHTML = K.secs.map((s, i) => `<details class="card pad ct-sec"${isNew && i === 0 ? ' open' : ''}>
+    <summary><b>${s.t}</b><span class="muted" data-cnt="${i}">${s.f.filter(filled).length}/${s.f.length}</span></summary>
+    <div class="ct-fields">${s.f.map(fieldHtml).join('')}</div></details>`).join('');
+}
+function updateCounts() {
+  KIND(cur.kind).secs.forEach((s, i) => { const e = $(`#ct-meta [data-cnt="${i}"]`); if (e) e.textContent = `${s.f.filter(filled).length}/${s.f.length}`; });
+}
+
+function setNote(nv) {
+  const old = cur.note || '';
+  for (const it of cur.items) if ((it.note || '') === old) it.note = nv;   // carry to lines that had the old default
+  cur.note = nv; $('#ct-note').value = nv; renderLines(); queueSave();
+}
+
+// ---- buildings of the project ----
 async function loadBuildings() {
   blds = [];
   if (cur.project_code) { try { blds = await S().ccBuildings(cur.project_code); } catch { blds = []; } }
@@ -98,15 +238,14 @@ async function loadBuildings() {
 
 function renderBlds() {
   $('#ct-blds').innerHTML = blds.length
-    ? blds.map(x => `<button type="button" class="chip${sel.has(x.b) ? ' on' : ''}" data-b="${esc(x.b)}">${esc(x.label)}</button>`).join('')
+    ? blds.map(x => `<button type="button" class="chip${sel.has(x.b) ? ' on' : ''}${isBld(x.b) ? '' : ' minor'}" data-b="${esc(x.b)}">${esc(x.label)}</button>`).join('')
     : `<span class="muted">${cur.project_code ? 'مفيش عمارات للمشروع ده في الدليل — اكتب الأرقام تحت' : 'اختار المشروع الأول'}</span>`;
   renderQgrid();
 }
 
 function chosenBlds() {
   const manual = $('#ct-bld-manual').value.split(/[\s,،]+/).map(s => s.trim()).filter(Boolean);
-  const order = blds.map(x => x.b);
-  return [...new Set([...order.filter(b => sel.has(b)), ...manual])];
+  return [...new Set([...blds.map(x => x.b).filter(b => sel.has(b)), ...manual])];
 }
 
 function renderQgrid() {
@@ -129,10 +268,10 @@ function renderUnits() {
   $('#ct-units').innerHTML = UNITS.map(x => `<button type="button" class="chip${x === u ? ' on' : ''}" data-u="${esc(x)}">${esc(x)}</button>`).join('');
 }
 
-// ---- library of previous items (from all requests) ----
+// ---- library of previous items: same project only ----
 function library() {
   const m = new Map();
-  for (const r of [cur, ...reqs.filter(x => x.id !== cur.id)]) for (const it of r.items || []) {
+  for (const r of [cur, ...reqs.filter(x => x.id !== cur.id && x.project_code === cur.project_code)]) for (const it of r.items || []) {
     const k = gkey(it); if (!it.description || m.has(k)) continue;
     m.set(k, { description: it.description, unit: it.unit, price: it.price, act: actOf(it.cc_code), type: it.type || '', src: r.contractor || r.title });
   }
@@ -145,7 +284,7 @@ function libSearch(q) {
   const hits = library().filter(x => { const d = norm(x.description); return ws.every(w => d.includes(w)); }).slice(0, 15);
   $('#ct-lib').innerHTML = hits.length ? hits.map((x, i) => `<button type="button" data-i="${i}">${esc(x.description)}
     <code>${esc(x.unit)} · ${money(x.price)} · ${esc(x.act)}${x.src ? ' · ' + esc(x.src) : ''}</code></button>`).join('')
-    : '<div class="none">مفيش بند زي كده في طلباتك القديمة</div>';
+    : `<div class="none">مفيش بند زي كده في طلبات ${esc(cur.project_name || 'المشروع ده')}</div>`;
   $('#ct-lib').onclick = e => {
     const b = e.target.closest('button[data-i]'); if (!b) return;
     fillAdd(hits[+b.dataset.i]); $('#ct-lib').innerHTML = ''; $('#ct-lib-q').value = '';
@@ -158,18 +297,23 @@ function fillAdd(x) {
   renderUnits();
 }
 
+// ---- activity search: only the project's cost centers ----
 let actTimer;
 async function actSearch(q) {
   if (q.trim().length < 2) { $('#ct-act-res').innerHTML = ''; return; }
+  if (!cur.project_code) { $('#ct-act-res').innerHTML = '<div class="none">اختار المشروع الأول</div>'; return; }
   let rows = [];
-  try { rows = await S().ccSearch(q.trim()); } catch (e) { $('#ct-act-res').innerHTML = `<div class="none">${esc(e.message)}</div>`; return; }
-  // prefer codes of the chosen project, one row per activity suffix
-  const seen = new Set(), out = [];
-  const pc = cur.project_code;
-  rows.sort((a, b) => (b.code.startsWith(pc + '-') ? 1 : 0) - (a.code.startsWith(pc + '-') ? 1 : 0));
-  for (const r of rows) { const a = actOf(r.code); if (!a || seen.has(a)) continue; seen.add(a); out.push(r); }
-  $('#ct-act-res').innerHTML = out.length ? out.map(r => `<button type="button" data-a="${esc(actOf(r.code))}">${esc(r.name_ar)}<code>${esc(r.code)}</code></button>`).join('')
-    : '<div class="none">مفيش نتايج — اتأكد إن دليل مراكز التكلفة مرفوع (الإعدادات)</div>';
+  try { rows = await S().ccSearch(q.trim(), cur.project_code, 400); } catch (e) { $('#ct-act-res').innerHTML = `<div class="none">${esc(e.message)}</div>`; return; }
+  // one row per activity suffix, with the name minus the building part
+  const m = new Map();
+  for (const r of rows) {
+    const a = actOf(r.code); if (!a) continue;
+    if (!m.has(a)) m.set(a, { a, name: String(r.name_ar).split('.').slice(2).join('.') || r.name_ar, n: 0 });
+    m.get(a).n++;
+  }
+  const out = [...m.values()].slice(0, 25);
+  $('#ct-act-res').innerHTML = out.length ? out.map(x => `<button type="button" data-a="${esc(x.a)}">${esc(x.name)}<code>${esc(x.a)} · ${x.n} عمارة</code></button>`).join('')
+    : `<div class="none">مفيش نتايج في دليل ${esc(cur.project_name || cur.project_code)}</div>`;
 }
 
 async function addLines() {
@@ -177,8 +321,8 @@ async function addLines() {
   const desc = $('#ct-desc').value.trim(), unit = $('#ct-unit').value.trim();
   const price = $('#ct-price').value, act = $('#ct-act').value.trim().replace(/^-+|-+$/g, ''), type = $('#ct-type').value.trim();
   const list = chosenBlds();
-  if (!desc) return err.textContent = 'اكتب البيان';
   if (!cur.project_code) return err.textContent = 'اختار المشروع';
+  if (!desc) return err.textContent = 'اكتب البيان';
   if (!list.length) return err.textContent = 'اختار عمارة واحدة على الأقل';
   const qall = $('#ct-qall').value;
   const lines = list.map(b => ({ id: uid(), type, cc_code: act ? `${cur.project_code}-${b}-${act}` : `${cur.project_code}-${b}`,
@@ -201,8 +345,7 @@ function groups() {
 }
 
 function renderLines() {
-  const gs = groups();
-  $('#ct-lines').innerHTML = gs.map((its, gi) => {
+  $('#ct-lines').innerHTML = groups().map((its, gi) => {
     const p0 = its[0].price, same = its.every(i => num(i.price) === num(p0));
     const n0 = its[0].note || '', sameN = its.every(i => (i.note || '') === n0);
     return `<div class="card pad ct-group" data-g="${gi}">
@@ -242,12 +385,12 @@ function flush() {
   if (!cur) return chain;
   const snap = cur;
   chain = chain.then(async () => {
-    if (!snap.title?.trim()) snap.title = 'طلب بدون اسم';
+    const row0 = { ...snap, title: snap.title?.trim() || autoTitle() || 'طلب بدون اسم' };
     try {
-      const row = await S().reqSave(snap);
+      const row = await S().reqSave(row0);
       if (!snap.id && row?.id) snap.id = row.id;
+      const copy = JSON.parse(JSON.stringify({ ...row0, id: snap.id, updated_at: row?.updated_at || new Date().toISOString() }));
       const i = reqs.findIndex(x => x.id === snap.id);
-      const copy = JSON.parse(JSON.stringify({ ...snap, updated_at: row?.updated_at || new Date().toISOString() }));
       if (i >= 0) reqs[i] = copy; else reqs.unshift(copy);
       if (cur === snap) $('#ct-saved').textContent = '✓ اتحفظ';
     } catch (e) { $('#ct-saved').textContent = '⚠ ما اتحفظش'; toast('خطأ في الحفظ: ' + e.message); }
@@ -266,18 +409,19 @@ async function duplicate(r) {
   if (cur) await flush();
   const c = JSON.parse(JSON.stringify(r));
   delete c.id; delete c.created_at; delete c.updated_at; delete c.user_id;
-  c.title = (c.title || '') + ' (نسخة)'; c.status = 'draft'; c.req_date = today();
+  c.title = r.title ? r.title + ' (نسخة)' : ''; c.status = 'draft'; c.req_date = today();
   c.items = (c.items || []).map(it => ({ ...it, id: uid() }));
   cur = null;
   await openEditor(c); await flush();
   toast('اتنسخ — غيّر اللي محتاجه');
 }
 
-// ================= Excel / print =================
+// ================= Excel =================
 async function exportExcel(r) {
   if (!(r.items || []).length) return toast('مفيش بنود');
   toast('بجهز ملف الـ Excel…');
   try { if (!window.ExcelJS) await loadScript(EXCELJS); } catch (e) { return toast(e.message); }
+  const K = KIND(r.kind);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('BOQ', {
     views: [{ rightToLeft: true, state: 'frozen', ySplit: 2 }],
@@ -294,7 +438,8 @@ async function exportExcel(r) {
 
   ws.mergeCells('B1:I1');
   const t = ws.getCell('B1');
-  t.value = [r.title, r.contractor && !String(r.title).includes(r.contractor) ? r.contractor : '', r.project_name].filter(Boolean).join(' — ');
+  const title = r.title || '';
+  t.value = [title.startsWith(K.label) ? '' : K.label, title, title.includes(r.project_name || '\u0000') ? '' : r.project_name].filter(Boolean).join(' — ');
   t.font = F(18, true); t.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
   ws.getRow(1).height = 36;
 
@@ -323,7 +468,7 @@ async function exportExcel(r) {
   ws.pageSetup.printArea = `A1:I${row}`;
 
   const buf = await wb.xlsx.writeBuffer();
-  const name = (String(r.title || 'BOQ').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'BOQ') + '.xlsx';
+  const name = (String(r.title || K.label).replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'BOQ') + '.xlsx';
   const file = new File([buf], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
     try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
@@ -332,15 +477,55 @@ async function exportExcel(r) {
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-function printReq(r) {
-  if (!(r.items || []).length) return toast('مفيش بنود');
-  const title = [r.title, r.project_name].filter(Boolean).join(' — ');
-  $('#print-area').innerHTML = `<h1>${esc(title)}</h1>
+// ================= print / PDF: kind form + BOQ =================
+function formHtml(r) {
+  const K = KIND(r.kind), m = r.meta || {}, total = reqTotal(r);
+  const cell = (l, v) => `<th>${esc(l)}</th><td>${esc(v)}</td>`;
+  const kv = pairs => {           // pairs: [label, value, wide?]
+    let h = '', buf = [];
+    const flush = () => { if (buf.length) h += `<tr>${buf.map(([l, v]) => cell(l, v)).join('')}${buf.length === 1 ? '<th></th><td></td>' : ''}</tr>`; buf = []; };
+    for (const p of pairs) { if (p[2]) { flush(); h += `<tr><th>${esc(p[0])}</th><td colspan="3">${esc(p[1]).replace(/\n/g, '<br>')}</td></tr>`; } else { buf.push(p); if (buf.length === 2) flush(); } }
+    flush(); return `<table class="pf-kv">${h}</table>`;
+  };
+  const val = f => f.t === 'date' ? fmtD(m[f.k]) : f.t === 'num' && m[f.k] !== undefined && m[f.k] !== '' ? money(m[f.k]) : (m[f.k] ?? '');
+  let h = `<div class="pf"><div class="pf-head"><b>${esc(company())}</b><h1>${esc(K.label)}</h1><span>${esc(r.project_name || r.project_code || '')}</span></div>`;
+  h += kv([['التاريخ', fmtD(r.req_date)], ['المشروع', r.project_name || r.project_code], [K.who, r.contractor || ''], ['اسم الطلب', r.title || '']]);
+  for (const s of K.secs) {
+    h += `<h2>${esc(s.t.replace(/^\S+\s/, ''))}</h2>`;
+    const simple = s.f.filter(f => !['check', 'companies'].includes(f.t));
+    if (simple.length) h += kv(simple.map(f => [f.l, val(f), f.t === 'area' || f.w]));
+    for (const f of s.f.filter(f => f.t === 'check')) {
+      const on = m[f.k] || [];
+      h += `<table class="pf-tb"><tr><th>${esc(f.l)}</th><th class="n">مرفق / ✓</th><th class="n">غير مرفق</th></tr>${f.o.map(o =>
+        `<tr><td>${esc(o)}</td><td class="n">${on.includes(o) ? '✓' : ''}</td><td class="n">${on.includes(o) ? '' : '✗'}</td></tr>`).join('')}</table>`;
+    }
+    for (const f of s.f.filter(f => f.t === 'companies')) {
+      const cs = (m[f.k] || []).filter(c => c.name || c.person);
+      const rows = cs.length ? cs : [{}, {}, {}];
+      h += `<table class="pf-tb"><tr><th class="n">م</th><th>إسم الشركة</th><th>إسم الشخص</th><th>موبايل</th><th>إيميل</th></tr>${rows.map((c, i) =>
+        `<tr><td class="n">${i + 1}</td><td>${esc(c.name || '')}</td><td>${esc(c.person || '')}</td><td class="ltr">${esc(c.mobile || '')}</td><td class="ltr">${esc(c.email || '')}</td></tr>`).join('')}</table>`;
+    }
+  }
+  const cost = [[K.cost, money(total) + ' جنيه', 1]];
+  if (r.kind === 'escalation' && num(m.percent)) cost.push([`قيمة العلاوة المقترحة (${num(m.percent)}%)`, money(total * num(m.percent) / 100) + ' جنيه', 1]);
+  h += `<h2>التكلفة</h2>` + kv(cost);
+  h += `<h2>الإعتمادات</h2><div class="pf-sigs">${K.sigs.map(s => `<div><b>${esc(s)}</b><span></span></div>`).join('')}</div></div>`;
+  return h;
+}
+
+function boqHtml(r) {
+  const K = KIND(r.kind);
+  return `<div class="pb"><h1>جدول الكميات – BOQ — ${esc(K.label)} — ${esc(r.project_name || '')}</h1>
     <table><thead><tr>${HEAD.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>
-    ${r.items.map(it => `<tr><td>${esc(it.type)}</td><td class="ltr">${esc(it.cc_code)}</td><td class="g">${esc(it.cc_name)}</td>
+    ${(r.items || []).map(it => `<tr><td>${esc(it.type)}</td><td class="ltr">${esc(it.cc_code)}</td><td class="g">${esc(it.cc_name)}</td>
       <td class="d">${esc(it.description)}</td><td>${esc(it.unit)}</td><td>${money(it.qty)}</td><td>${money(it.price)}</td>
       <td>${money(lineTotal(it))}</td><td>${esc(it.note)}</td></tr>`).join('')}
-    <tr class="tot"><td colspan="7">الإجمالى</td><td>${money(reqTotal(r))}</td><td></td></tr></tbody></table>`;
+    <tr class="tot"><td colspan="7">الإجمالى</td><td>${money(reqTotal(r))}</td><td></td></tr></tbody></table></div>`;
+}
+
+async function printReq(r) {
+  await flush();
+  $('#print-area').innerHTML = formHtml(r) + ((r.items || []).length ? boqHtml(r) : '');
   document.body.classList.add('printing');
   const done = () => { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
@@ -378,11 +563,10 @@ async function importBOQ(file) {
         unit: g(r, 'unit'), qty: q, price: p, note: g(r, 'note') });
     }
     if (!items.length) return toast('مفيش سطور اتقرت');
+    const pc = (items.find(i => /^\d{3}-/.test(i.cc_code)) || {}).cc_code?.slice(0, 3);
+    if (pc && cur.project_code && pc !== cur.project_code && !confirm(`الملف ده أكواده على مشروع ${projName(pc)} مش ${cur.project_name}. أكمل؟`)) return;
     cur.items.push(...items);
-    if (!cur.project_code) {
-      const pc = (items.find(i => /^\d{3}-/.test(i.cc_code)) || {}).cc_code?.slice(0, 3);
-      if (pc) { cur.project_code = pc; cur.project_name = (projects || []).find(p => p.code === pc)?.name_ar || ''; await loadProjects(); await loadBuildings(); }
-    }
+    if (!cur.project_code && pc) { cur.project_code = pc; cur.project_name = projName(pc); renderHead(); await loadBuildings(); }
     renderLines(); queueSave(); toast(`اتقرى ${items.length} سطر`);
   } catch (e) { toast('خطأ في الملف: ' + e.message); }
 }
@@ -390,8 +574,23 @@ async function importBOQ(file) {
 // ================= wiring =================
 function wire() {
   wired = true;
+  // list
   $('#ct-q').oninput = renderList;
-  $('#ct-new').onclick = () => openEditor(blank());
+  $('#ct-proj-filter').onchange = e => { projFilter = e.target.value; localStorage.setItem('pm_ct_proj', projFilter); renderList(); };
+  $('#ct-kind-filter').onclick = e => { const b = e.target.closest('[data-kf]'); if (b) { kindFilter = b.dataset.kf; renderList(); } };
+  $('#ct-new').onclick = openPick;
+  $('#ct-pick-x').onclick = () => { $('#ct-pick').hidden = true; };
+  $('#ct-pick-proj').onchange = e => {
+    if (e.target.value !== '__manual') return;
+    const c = manualProject(); $('#ct-pick-proj').innerHTML = projOpts(c || '', '— اختار المشروع —');
+  };
+  $('#ct-kinds').onclick = e => {
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    const pc = $('#ct-pick-proj').value;
+    if (!pc || pc === '__manual') { $('#ct-pick-err').textContent = 'اختار المشروع الأول'; $('#ct-pick-proj').focus(); return; }
+    projFilter = pc; localStorage.setItem('pm_ct_proj', pc);
+    openEditor(blank(b.dataset.k, pc));
+  };
   $('#ct-list').onclick = e => {
     const card = e.target.closest('.ct-card'); if (!card) return;
     const r = reqs.find(x => String(x.id) === card.dataset.id); if (!r) return;
@@ -401,13 +600,19 @@ function wire() {
     else openEditor(r);
   };
 
+  // editor top
   $('#ct-back').onclick = back;
-  $('#ct-xlsx').onclick = () => exportExcel(cur);
-  $('#ct-print').onclick = () => printReq(cur);
+  $('#ct-xlsx').onclick = () => exportExcel({ ...cur, title: cur.title || autoTitle() });
+  $('#ct-print').onclick = () => printReq({ ...cur, title: cur.title || autoTitle() });
   $('#ct-more').onclick = () => { $('#ct-menu').hidden = !$('#ct-menu').hidden; };
   $('#ct-import').onclick = () => $('#ct-import-file').click();
   $('#ct-import-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; $('#ct-menu').hidden = true; if (f) importBOQ(f); };
   $('#ct-dup').onclick = () => { $('#ct-menu').hidden = true; duplicate(cur); };
+  $('#ct-company').onclick = () => {
+    const v = prompt('اسم الشركة اللي يظهر فوق في الطباعة', company());
+    if (v !== null) { localStorage.setItem('pm_company', v.trim()); toast('اتحفظ'); }
+    $('#ct-menu').hidden = true;
+  };
   $('#ct-del').onclick = async () => {
     if (!confirm('تمسح الطلب ده نهائي؟')) return;
     clearTimeout(saveTimer); await chain;
@@ -415,25 +620,42 @@ function wire() {
     catch (e) { toast('خطأ: ' + e.message); }
   };
 
+  // header
   const bind = (id, f) => { $(id).oninput = () => { cur[f] = $(id).value; queueSave(); }; };
   bind('#ct-title', 'title'); bind('#ct-contractor', 'contractor'); bind('#ct-date', 'req_date');
   $('#ct-status').onchange = () => { cur.status = $('#ct-status').value; queueSave(); };
-  $('#ct-note').onchange = () => {
-    const old = cur.note || '', nv = $('#ct-note').value.trim();
-    // carry the new default note to lines that still had the old one
-    for (const it of cur.items) if ((it.note || '') === old) it.note = nv;
-    cur.note = nv; renderLines(); queueSave();
-  };
+  $('#ct-note').onchange = () => setNote($('#ct-note').value.trim());
+  $('#ct-kind').onchange = () => { cur.kind = $('#ct-kind').value; renderHead(); renderMeta(); queueSave(); };
   $('#ct-project').onchange = async () => {
-    let v = $('#ct-project').value, name = '';
-    if (v === '__manual') {
-      v = (prompt('كود المشروع (3 أرقام، مثلاً 112)') || '').trim();
-      if (!v) { $('#ct-project').value = cur.project_code || ''; return; }
-      name = (prompt('اسم المشروع') || '').trim();
-    } else name = (projects.find(p => p.code === v) || {}).name_ar || '';
-    cur.project_code = v; cur.project_name = name; sel = new Set(); qmap = {};
-    await loadProjects(); await loadBuildings(); queueSave();
+    let v = $('#ct-project').value;
+    if (v === '__manual') v = manualProject();
+    if (!v || v === cur.project_code) { renderHead(); return; }
+    if (cur.items.length && !confirm('البنود الحالية أكوادها على المشروع القديم. تغيّر المشروع برضه؟')) { renderHead(); return; }
+    cur.project_code = v; cur.project_name = projName(v); sel = new Set(); qmap = {};
+    renderHead(); await loadBuildings(); queueSave();
   };
+
+  // per-kind form
+  const M = $('#ct-meta');
+  M.oninput = e => {
+    const t = e.target;
+    if (t.dataset.m) { cur.meta[t.dataset.m] = t.value; updateCounts(); queueSave(); }
+    else if (t.dataset.cf) { const i = +t.closest('.ct-co').dataset.i; cur.meta.companies[i][t.dataset.cf] = t.value; queueSave(); }
+  };
+  M.onchange = e => {
+    const t = e.target;
+    if (t.dataset.mc) { cur.meta[t.dataset.mc] = $$(`#ct-meta [data-mc="${t.dataset.mc}"]:checked`).map(x => x.value); updateCounts(); queueSave(); }
+    if (t.dataset.m === 'from' && cur.kind === 'withdraw' && t.value.trim() && (!cur.note || cur.note.startsWith(WD_NOTE))) setNote(WD_NOTE + t.value.trim());
+  };
+  M.onclick = e => {
+    if (e.target.closest('[data-co-add]')) { (cur.meta.companies ||= []).push({}); renderMetaKeepOpen(); queueSave(); }
+    const d = e.target.closest('[data-co-del]');
+    if (d) { cur.meta.companies.splice(+d.dataset.coDel, 1); renderMetaKeepOpen(); queueSave(); }
+  };
+  function renderMetaKeepOpen() {
+    const open = $$('#ct-meta details').map(x => x.open);
+    renderMeta(); $$('#ct-meta details').forEach((x, i) => { x.open = !!open[i]; });
+  }
 
   // add panel
   $('#ct-units').onclick = e => { const b = e.target.closest('[data-u]'); if (b) { $('#ct-unit').value = b.dataset.u; renderUnits(); } };
@@ -484,8 +706,7 @@ function wire() {
       const ids = new Set(its.map(i => i.id)); cur.items = cur.items.filter(x => !ids.has(x.id)); renderLines(); queueSave();
     } else {
       fillAdd({ ...its[0], act: actOf(its[0].cc_code) });
-      // pre-select buildings that don't have this item yet
-      const have = new Set(its.map(i => bldOf(i.cc_code)));
+      const have = new Set(its.map(i => bldOf(i.cc_code)));       // pre-select buildings that don't have it yet
       sel = new Set(blds.map(x => x.b).filter(b => isBld(b) && !have.has(b))); renderBlds();
       $('#ct-add').open = true; $('#ct-add').scrollIntoView({ behavior: 'smooth' });
       toast('اختار العمارات وحط الكميات ودوس إضافة');

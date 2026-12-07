@@ -81,9 +81,18 @@
     <section class="module" id="mod-contracts" hidden>
       <!-- list of contract requests -->
       <div id="ct-listview">
-        <div class="toolbar one">
-          <input id="ct-q" type="search" placeholder="بحث: مقاول، مشروع، بند…">
+        <label class="ct-projbar">المشروع
+          <select id="ct-proj-filter"><option value="">كل المشاريع</option></select></label>
+        <div class="card pad ct-pick" id="ct-pick" hidden>
+          <div class="sheet-head"><b>طلب جديد — اختار النوع</b><button class="x" id="ct-pick-x" aria-label="إغلاق">✕</button></div>
+          <label>المشروع *<select id="ct-pick-proj"></select></label>
+          <div class="ct-kinds" id="ct-kinds"></div>
+          <p class="err" id="ct-pick-err"></p>
         </div>
+        <div class="toolbar one">
+          <input id="ct-q" type="search" placeholder="بحث: مقاول، بند، رقم ملحق…">
+        </div>
+        <div class="chips" id="ct-kind-filter"></div>
         <div id="ct-list" class="list"></div>
         <button class="fab" id="ct-new" aria-label="طلب تعاقد جديد">+</button>
       </div>
@@ -103,15 +112,21 @@
           <button class="btn small" id="ct-import">استيراد بنود من Excel (شيت BOQ)</button>
           <input type="file" id="ct-import-file" accept=".xlsx,.xls" hidden>
           <button class="btn small" id="ct-dup">نسخ الطلب كله</button>
+          <button class="btn small" id="ct-company">اسم الشركة في الطباعة</button>
           <button class="btn small danger" id="ct-del">حذف الطلب</button>
         </div>
 
         <div class="card pad">
-          <label>اسم الطلب *<input id="ct-title" placeholder="مثلاً: عقد احمد جمال خرسانات رووف سيرانو"></label>
+          <div class="ct-head">
+            <span class="ct-kind-pill" id="ct-kind-pill"></span>
+            <b class="ct-proj-name" id="ct-proj-name"></b>
+          </div>
           <div class="grid2">
-            <label>المقاول<input id="ct-contractor" list="dl-contractors"></label>
+            <label>نوع الطلب<select id="ct-kind"></select></label>
             <label>المشروع<select id="ct-project"><option value="">— اختار —</option></select></label>
           </div>
+          <label><span id="ct-who">المقاول</span><input id="ct-contractor" list="dl-contractors"></label>
+          <label>اسم الطلب<input id="ct-title" placeholder="بيتكتب لوحده لو سبته فاضي"></label>
           <div class="grid2">
             <label>الحالة<select id="ct-status">
               <option value="draft">مسودة</option><option value="sent">اتبعت للتعاقدات</option>
@@ -121,6 +136,9 @@
           <label>ملاحظة افتراضية للسطور<input id="ct-note" placeholder="مثلاً: يتم سحب الاعمال من …"></label>
           <div class="ct-sum"><span id="ct-count">0 سطر</span><b id="ct-total">0.00</b></div>
         </div>
+
+        <!-- per-kind form (team, original contract, reasons, documents…) -->
+        <div id="ct-meta"></div>
 
         <!-- fast add: one item × many buildings -->
         <details class="card pad ct-add" id="ct-add" open>
@@ -136,7 +154,7 @@
           </div>
           <label>كود النشاط (بعد رقم العمارة)<input id="ct-act" dir="ltr" placeholder="033100-20" inputmode="numeric"></label>
           <div class="cc-pick">
-            <input id="ct-act-q" type="search" placeholder="أو دوّر في الدليل: مسلحة الاسقف، حمامات سباحة…" autocomplete="off">
+            <input id="ct-act-q" type="search" placeholder="أو دوّر في دليل المشروع: مسلحة الاسقف، مباني…" autocomplete="off">
             <div class="cc-results" id="ct-act-res"></div>
           </div>
           <div class="ct-bld-head"><span>العمارات</span>
