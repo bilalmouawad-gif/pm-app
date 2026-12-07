@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>إدارة المشروع</title>
+  <meta name="theme-color" content="#0f3d5e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="المشروع">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+</head>
+<body>
+
+<!-- ===== Setup (first run) ===== -->
+<section id="view-setup" class="screen" hidden>
+  <div class="center-card">
+    <h1>أهلاً 👷</h1>
+    <p class="muted">اربط التطبيق بقاعدة البيانات بتاعتك على Supabase مرة واحدة بس.</p>
+    <label>Project URL<input id="setup-url" type="url" placeholder="https://xxxx.supabase.co" autocomplete="off" dir="ltr"></label>
+    <label>anon / publishable key<input id="setup-key" type="text" placeholder="sb_publishable_... أو eyJ..." autocomplete="off" dir="ltr"></label>
+    <button class="btn primary" id="setup-save">حفظ وكمّل</button>
+    <button class="btn ghost" id="setup-demo">جرّب من غير ربط (Demo)</button>
+    <p class="hint">المفتاح ده هو الـ <b>public</b> بس. أوعى تحط الـ service_role / secret key.</p>
+  </div>
+</section>
+
+<!-- ===== Login ===== -->
+<section id="view-login" class="screen" hidden>
+  <form class="center-card" id="login-form">
+    <h1>تسجيل الدخول</h1>
+    <label>الإيميل<input id="login-email" type="email" autocomplete="username" required dir="ltr"></label>
+    <label>كلمة السر<input id="login-pass" type="password" autocomplete="current-password" required dir="ltr"></label>
+    <button class="btn primary" type="submit">دخول</button>
+    <p class="err" id="login-err"></p>
+    <button class="btn ghost" type="button" id="login-reset">تغيير الربط</button>
+  </form>
+</section>
+
+<!-- ===== App ===== -->
+<div id="app" hidden>
+  <header class="topbar">
+    <h1 id="top-title">متابعة الموقع</h1>
+    <span class="mode-pill" id="mode-pill"></span>
+  </header>
+
+  <main>
+    <!-- Module: Site follow-up -->
+    <section class="module" id="mod-site">
+      <div class="kpis" id="kpis">
+        <button class="kpi red"   data-filter="late"><b id="k-late">0</b><span>متأخرة</span></button>
+        <button class="kpi amber" data-filter="today"><b id="k-today">0</b><span>النهارده</span></button>
+        <button class="kpi blue"  data-filter="open"><b id="k-open">0</b><span>مفتوحة</span></button>
+        <button class="kpi green" data-filter="done"><b id="k-done">0</b><span>خلصت</span></button>
+      </div>
+
+      <div class="toolbar">
+        <input id="q" type="search" placeholder="بحث في المهام…">
+        <select id="site-filter"><option value="">كل المواقع</option></select>
+      </div>
+
+      <div class="list-head">
+        <h2 id="list-title">المهام المتأخرة</h2>
+        <div class="list-actions">
+          <button class="btn small ghost" id="btn-export">Excel ⬇</button>
+          <button class="btn small ghost" id="btn-import">Excel ⬆</button>
+          <input type="file" id="import-file" accept=".xlsx,.xls,.csv" hidden>
+        </div>
+      </div>
+      <div id="task-list" class="list"></div>
+
+      <button class="fab" id="fab-add" aria-label="مهمة جديدة">+</button>
+    </section>
+
+    <!-- Module: Contracts (next stage) -->
+    <section class="module" id="mod-contracts" hidden>
+      <div class="soon">
+        <h2>التعاقدات</h2>
+        <p>المرحلة الجاية: قوالب عقود ومقاولين باطن، ونسخ عقد قديم وتغيير الفرق بس، و Export لـ Excel/PDF — مبني على نماذج فولدر "طلبات تعاقد".</p>
+      </div>
+    </section>
+
+    <!-- Module: Purchases (next stage) -->
+    <section class="module" id="mod-purchases" hidden>
+      <div class="soon">
+        <h2>طلبات المشتريات</h2>
+        <p>المرحلة الجاية: طلب ← اعتماد ← شراء، مع متابعة الحالة و Excel.</p>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="module" id="mod-settings" hidden>
+      <div class="card pad">
+        <h2>Siri 🎙️</h2>
+        <p class="muted">الكود السري ده بيخلي اختصارات Siri تضيف وتقرا المهام. متبعتوش لحد.</p>
+        <div class="kv"><span>الكود السري (token)</span><code id="siri-token">—</code><button class="btn small" data-copy="siri-token">نسخ</button></div>
+        <div class="kv"><span>إضافة مهمة URL</span><code id="siri-url-add" dir="ltr">—</code><button class="btn small" data-copy="siri-url-add">نسخ</button></div>
+        <div class="kv"><span>المتأخرة URL</span><code id="siri-url-late" dir="ltr">—</code><button class="btn small" data-copy="siri-url-late">نسخ</button></div>
+        <div class="kv"><span>النهارده URL</span><code id="siri-url-today" dir="ltr">—</code><button class="btn small" data-copy="siri-url-today">نسخ</button></div>
+        <div class="kv"><span>apikey (header)</span><code id="siri-apikey" dir="ltr">—</code><button class="btn small" data-copy="siri-apikey">نسخ</button></div>
+        <div class="row">
+          <button class="btn primary" id="btn-token">عمل كود جديد</button>
+          <button class="btn" id="btn-test-siri">اختبر "المتأخرة"</button>
+        </div>
+        <p class="out" id="siri-out"></p>
+      </div>
+
+      <div class="card pad">
+        <h2>دليل مراكز التكلفة</h2>
+        <p class="muted">ارفع ملف Excel الدليل (الأعمدة: مجموعة/مركز تكلفة، is_item، كود، الإسم العربى، الإسم الإنجليزى، كود الأب). الرفع بيستبدل الدليل القديم.</p>
+        <p id="cc-count" class="muted"></p>
+        <div class="row">
+          <button class="btn primary" id="btn-cc-import">استيراد الدليل من Excel</button>
+          <input type="file" id="cc-file" accept=".xlsx,.xls" hidden>
+        </div>
+        <p class="out" id="cc-out"></p>
+      </div>
+
+      <div class="card pad">
+        <h2>الحساب</h2>
+        <p class="muted" id="acct-info"></p>
+        <div class="row">
+          <button class="btn" id="btn-logout">تسجيل خروج</button>
+          <button class="btn ghost" id="btn-reset-cfg">تغيير الربط</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-tab="site" class="active"><i>📋</i><span>الموقع</span></button>
+    <button data-tab="contracts"><i>📝</i><span>التعاقدات</span></button>
+    <button data-tab="purchases"><i>🛒</i><span>المشتريات</span></button>
+    <button data-tab="settings"><i>⚙️</i><span>الإعدادات</span></button>
+  </nav>
+</div>
+
+<!-- ===== Task sheet ===== -->
+<dialog id="sheet">
+  <form id="task-form" method="dialog">
+    <div class="sheet-head">
+      <h2 id="sheet-title">مهمة جديدة</h2>
+      <button type="button" class="x" id="sheet-close" aria-label="إغلاق">✕</button>
+    </div>
+    <label>المهمة *<input name="title" required placeholder="مثلاً: صب سقف الدور الثالث"></label>
+    <div class="grid2">
+      <label>الموقع<input name="site" list="dl-sites" placeholder="اسم الموقع"></label>
+      <label>المسؤول<input name="assignee" list="dl-people" placeholder="مقاول / مهندس"></label>
+    </div>
+    <div class="cc-pick">
+      <label>مركز التكلفة<input id="cc-search" type="search" placeholder="ابحث بالكود أو الاسم… (مثلاً B01 حفر)" autocomplete="off"></label>
+      <input type="hidden" name="cost_center"><input type="hidden" name="cost_center_name">
+      <div class="cc-chosen" id="cc-chosen" hidden><code></code><span></span><button type="button" class="x" id="cc-clear" aria-label="إزالة">✕</button></div>
+      <div class="cc-results" id="cc-results"></div>
+    </div>
+    <div class="grid2">
+      <label>ميعاد التسليم<input name="due_date" type="date"></label>
+      <label>الحالة
+        <select name="status">
+          <option value="open">مفتوحة</option>
+          <option value="in_progress">شغالة</option>
+          <option value="done">خلصت</option>
+        </select>
+      </label>
+    </div>
+    <div class="quick-dates">
+      <button type="button" data-days="0">النهارده</button>
+      <button type="button" data-days="1">بكرة</button>
+      <button type="button" data-days="3">بعد ٣ أيام</button>
+      <button type="button" data-days="7">بعد أسبوع</button>
+    </div>
+    <div class="seg" role="radiogroup" aria-label="الأولوية">
+      <label><input type="radio" name="priority" value="1"><span>عالي</span></label>
+      <label><input type="radio" name="priority" value="2" checked><span>عادي</span></label>
+      <label><input type="radio" name="priority" value="3"><span>منخفض</span></label>
+    </div>
+    <label>ملاحظات<textarea name="notes" rows="2"></textarea></label>
+    <div class="sheet-actions">
+      <button class="btn primary" type="submit" id="btn-save">حفظ</button>
+      <button class="btn" type="button" id="btn-dup" hidden>نسخ المهمة</button>
+      <button class="btn danger" type="button" id="btn-del" hidden>حذف</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="dl-sites"></datalist>
+<datalist id="dl-people"></datalist>
+
+<div id="toast" role="status"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
