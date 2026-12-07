@@ -13,7 +13,22 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 const UNITS = ['م3', 'م2', 'م.ط', 'عدد', 'طن', 'كجم', 'مقطوعية'];
-const STAT = { draft: ['مسودة', ''], sent: ['اتبعت', 'prog'], approved: ['اتعمد', 'today'], signed: ['اتمضى', 'ok'] };
+// stages a request passes after Bilal sends it (patch 11); the date of each move is kept in meta.stages [{s, d}]
+const STAGES = [['draft', 'عندي (مسودة)'], ['dc', 'DC'], ['tender', 'م. طه – تندر'], ['cost1', 'الكوست كنترول'],
+  ['proc', 'التعاقدات'], ['cost2', 'الكوست كنترول (تاني)'], ['sign', 'توقيع المقاول'], ['done', '✅ خلص']];
+const OLD_STAT = { sent: 'dc', approved: 'cost2', signed: 'done' };
+const stageOf = r => OLD_STAT[r.status] || (STAGES.some(s => s[0] === r.status) ? r.status : 'draft');
+const stageLabel = (s, kind) => s === 'proc' ? (kind === 'need' ? 'المشتريات' : 'التعاقدات') : (STAGES.find(x => x[0] === s) || STAGES[0])[1];
+const stageOpts = (sel, kind) => STAGES.map(([k], i) =>
+  `<option value="${k}"${k === sel ? ' selected' : ''}>${i && k !== 'done' ? i + '. ' : ''}${esc(stageLabel(k, kind))}</option>`).join('');
+function stageSince(r) {
+  const l = (r.meta?.stages || []).filter(x => x.s === stageOf(r)).pop();
+  if (!l?.d) return '';
+  const n = Math.round((Date.parse(today()) - Date.parse(l.d)) / 864e5);
+  return n <= 0 ? 'من النهارده' : n === 1 ? 'من امبارح' : `من ${n} يوم`;
+}
+function setStage(r, s) { r.status = s; r.meta ||= {}; (r.meta.stages ||= []).push({ s, d: today() }); }
+let stageFilter = '';
 const HEAD = ['TYPE', 'Cost Center Code', 'Cost Center Name', 'البيان', 'الوحدة', 'الكمية', 'السعر الجديد', 'الإجمالى', 'ملاحـظـــــــــــــات'];
 const WIDTHS = [30, 27.9, 46.9, 81.8, 7.1, 11.8, 11.2, 18.7, 27.9];
 const EXCELJS = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
@@ -154,18 +169,23 @@ function renderList() {
     .map(([k, l]) => `<button type="button" class="chip${kindFilter === k ? ' on' : ''}" data-kf="${k}">${l}</button>`).join('');
   $('#ct-new').setAttribute('aria-label', NEED() ? 'طلب إحتياج جديد' : 'طلب تعاقد جديد');
   const q = norm($('#ct-q').value.trim());
+  $('#ct-stage-filter').innerHTML = `<option value="">كل الحالات</option><option value="open"${stageFilter === 'open' ? ' selected' : ''}>⏳ لسه ماخلصش</option>` +
+    stageOpts(stageFilter, NEED() ? 'need' : 'contract');
   const rows = reqs.filter(r => inMode(r) && (!projFilter || r.project_code === projFilter) && (!kindFilter || (r.kind || 'contract') === kindFilter) &&
+    (!stageFilter || (stageFilter === 'open' ? stageOf(r) !== 'done' : stageOf(r) === stageFilter)) &&
     (!q || norm([r.title, r.contractor, r.project_name, JSON.stringify(r.meta || {}), ...(r.items || []).map(i => i.description)].join(' ')).includes(q)));
   $('#dl-contractors').innerHTML = [...new Set(reqs.flatMap(r => [r.contractor, r.meta?.from]).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
   $('#ct-list').innerHTML = rows.length ? rows.map(r => {
-    const [lbl, cls] = STAT[r.status] || STAT.draft, K = KIND(r.kind);
+    const K = KIND(r.kind), st = stageOf(r), since = stageSince(r);
     return `<div class="card ct-card k-${esc(r.kind || 'contract')}" data-id="${esc(r.id)}">
       <div class="t-body" data-act="open">
         <div class="ct-kind-line">${K.icon} ${K.label}${(r.kind === 'addendum' && r.meta?.add_no) || (r.kind === 'need' && r.meta?.req_no) ? ' رقم ' + esc(r.meta.add_no || r.meta.req_no) : ''}</div>
         <div class="t-title">${esc(r.title || 'طلب بدون اسم')}</div>
         <div class="meta">${r.contractor ? `<span>👷 ${esc(r.contractor)}</span>` : ''}${!projFilter && r.project_code ? `<span>🏗 ${esc(r.project_name || r.project_code)}</span>` : ''}
           <span>${(r.items || []).length} سطر</span>${r.kind === 'need' ? '' : `<b>${money(reqTotal(r))}</b>`}
-          <span class="badge ${cls}">${lbl}</span>${r.req_date ? `<span>${esc(PM.fmtDate(r.req_date))}</span>` : ''}</div>
+          ${r.req_date ? `<span>${esc(PM.fmtDate(r.req_date))}</span>` : ''}</div>
+        <div class="ct-stage-row"><select class="ct-stage st-${st}" data-act="stage" aria-label="حالة الطلب">${stageOpts(st, r.kind)}</select>
+          ${since && st !== 'draft' ? `<small class="muted">${since}</small>` : ''}</div>
       </div>
       <div class="ct-card-act">
         <button class="btn small ghost" data-act="dup" title="نسخ">⧉</button>
@@ -201,7 +221,8 @@ async function openEditor(r) {
   $('#ct-pick').hidden = true;
   $('#ct-listview').hidden = true; $('#ct-editor').hidden = false; $('#ct-menu').hidden = true;
   $('#ct-title').value = cur.title || ''; $('#ct-contractor').value = cur.contractor || '';
-  $('#ct-status').value = cur.status || 'draft'; $('#ct-date').value = cur.req_date || '';
+  cur.status = stageOf(cur);
+  $('#ct-status').innerHTML = stageOpts(cur.status, cur.kind); $('#ct-date').value = cur.req_date || '';
   $('#ct-note').value = cur.note || ''; $('#ct-saved').textContent = cur.id ? '' : 'جديد';
   $('#ct-kind').innerHTML = modeKinds().map(([k, K]) => `<option value="${k}">${K.icon} ${K.label}</option>`).join('');
   $('#ct-kind').value = cur.kind;
@@ -530,7 +551,7 @@ async function duplicate(r) {
   delete c.id; delete c.created_at; delete c.updated_at; delete c.user_id;
   c.title = r.title ? r.title + ' (نسخة)' : ''; c.status = 'draft'; c.req_date = today();
   c.items = (c.items || []).map(it => ({ ...it, id: uid() }));
-  if (c.meta) c.meta.files = [];
+  if (c.meta) { c.meta.files = []; c.meta.stages = []; }
   cur = null;
   await openEditor(c); await flush();
   toast('اتنسخ — غيّر اللي محتاجه');
@@ -1004,6 +1025,20 @@ function wire() {
   $('#ct-proj-filter').onchange = e => { projFilter = e.target.value; localStorage.setItem('pm_ct_proj', projFilter); renderList(); };
   $('#ct-kind-filter').onclick = e => { const b = e.target.closest('[data-kf]'); if (b) { kindFilter = b.dataset.kf; renderList(); } };
   $('#ct-new').onclick = openPick;
+  $('#ct-stage-filter').onchange = e => { stageFilter = e.target.value; renderList(); };
+  // status dropdown on a card: save right away, without opening the request
+  $('#ct-list').onchange = async e => {
+    const s = e.target.closest('select.ct-stage'); if (!s) return;
+    const card = s.closest('.ct-card'), i = reqs.findIndex(x => String(x.id) === card.dataset.id); if (i < 0) return;
+    const r = JSON.parse(JSON.stringify(reqs[i]));
+    setStage(r, s.value); s.disabled = true;
+    try {
+      const row = await S().reqSave(r);
+      reqs[i] = { ...r, updated_at: row?.updated_at || new Date().toISOString() };
+      toast('الحالة: ' + stageLabel(s.value, r.kind));
+    } catch (err) { toast('ما اتحفظتش الحالة: ' + err.message); }
+    renderList();
+  };
   $('#ct-pick-x').onclick = () => { $('#ct-pick').hidden = true; };
   $('#ct-pick-proj').onchange = e => {
     if (e.target.value !== '__manual') return;
@@ -1020,6 +1055,7 @@ function wire() {
     const card = e.target.closest('.ct-card'); if (!card) return;
     const r = reqs.find(x => String(x.id) === card.dataset.id); if (!r) return;
     const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'stage') return;                     // the status dropdown: handled on change
     if (act === 'dup') duplicate(r);
     else if (act === 'xlsx') exportExcel(r);
     else if (act === 'zip') exportZip(r);
@@ -1068,7 +1104,7 @@ function wire() {
   // header
   const bind = (id, f) => { $(id).oninput = () => { cur[f] = $(id).value; queueSave(); }; };
   bind('#ct-title', 'title'); bind('#ct-contractor', 'contractor'); bind('#ct-date', 'req_date');
-  $('#ct-status').onchange = () => { cur.status = $('#ct-status').value; queueSave(); };
+  $('#ct-status').onchange = () => { setStage(cur, $('#ct-status').value); queueSave(); };
   $('#ct-note').onchange = () => setNote($('#ct-note').value.trim());
   $('#ct-kind').onchange = () => { cur.kind = $('#ct-kind').value; renderHead(); renderMeta(); queueSave(); };
   $('#ct-project').onchange = async () => {

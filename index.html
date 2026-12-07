@@ -89,8 +89,9 @@
           <div class="ct-kinds" id="ct-kinds"></div>
           <p class="err" id="ct-pick-err"></p>
         </div>
-        <div class="toolbar one">
+        <div class="toolbar">
           <input id="ct-q" type="search" placeholder="بحث: مقاول، بند، رقم ملحق…">
+          <select id="ct-stage-filter" aria-label="فلتر الحالة"></select>
         </div>
         <div class="chips" id="ct-kind-filter"></div>
         <div id="ct-list" class="list"></div>
@@ -130,9 +131,7 @@
           <label><span id="ct-who">المقاول</span><input id="ct-contractor" list="dl-contractors"></label>
           <label>اسم الطلب<input id="ct-title" placeholder="بيتكتب لوحده لو سبته فاضي"></label>
           <div class="grid2">
-            <label>الحالة<select id="ct-status">
-              <option value="draft">مسودة</option><option value="sent">اتبعت للتعاقدات</option>
-              <option value="approved">اتعمد</option><option value="signed">اتمضى</option></select></label>
+            <label>الحالة<select id="ct-status"></select></label>
             <label>التاريخ<input id="ct-date" type="date"></label>
           </div>
           <label>ملاحظة افتراضية للسطور<input id="ct-note" placeholder="مثلاً: يتم سحب الاعمال من …"></label>
