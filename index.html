@@ -105,7 +105,7 @@
           <div class="ct-top-actions">
             <button class="btn small" id="ct-xlsx">Excel ⬇</button>
             <button class="btn small" id="ct-print">PDF ⬇</button>
-            <button class="btn small primary" id="ct-zip">📦 ZIP</button>
+            <button class="btn small primary ct-only" id="ct-zip">📦 ZIP</button>
             <button class="btn small" id="ct-mail">📧 Outlook</button>
             <button class="btn small ghost" id="ct-more" aria-label="المزيد">⋯</button>
           </div>
@@ -124,7 +124,7 @@
             <b class="ct-proj-name" id="ct-proj-name"></b>
           </div>
           <div class="grid2">
-            <label>نوع الطلب<select id="ct-kind"></select></label>
+            <label class="ct-only">نوع الطلب<select id="ct-kind"></select></label>
             <label>المشروع<select id="ct-project"><option value="">— اختار —</option></select></label>
           </div>
           <label><span id="ct-who">المقاول</span><input id="ct-contractor" list="dl-contractors"></label>
@@ -143,7 +143,7 @@
         <div id="ct-meta"></div>
 
         <!-- attachments: become the folders of the ZIP archive -->
-        <details class="card pad ct-sec" id="ct-files-sec">
+        <details class="card pad ct-sec ct-only" id="ct-files-sec">
           <summary><b>🗂 مرفقات الأرشيف (فولدرات الـ ZIP)</b><span class="muted" id="ct-files-cnt"></span></summary>
           <div id="ct-files"></div>
           <input type="file" id="ct-file-in" multiple hidden>
@@ -158,8 +158,10 @@
           <div class="chips" id="ct-units"></div>
           <div class="grid3">
             <label>الوحدة<input id="ct-unit" value="م3"></label>
-            <label>السعر<input id="ct-price" type="number" inputmode="decimal" step="any"></label>
-            <label>TYPE<input id="ct-type" placeholder="اختياري"></label>
+            <label class="ct-only">السعر<input id="ct-price" type="number" inputmode="decimal" step="any"></label>
+            <label class="ct-only">TYPE<input id="ct-type" placeholder="اختياري"></label>
+            <label class="need-only">كود الصنف<input id="ct-icode" dir="ltr" placeholder="اختياري"></label>
+            <label class="need-only">رصيد المخزن<input id="ct-stock" type="number" inputmode="decimal" step="any" placeholder="اختياري"></label>
           </div>
           <label>كود النشاط (بعد رقم العمارة)<input id="ct-act" dir="ltr" placeholder="033100-20" inputmode="numeric"></label>
           <div class="cc-pick">

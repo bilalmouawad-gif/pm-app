@@ -458,14 +458,16 @@ function newToken() {
 }
 
 // ---------- tabs ----------
-const TITLES = { site: 'متابعة الموقع', contracts: 'التعاقدات', purchases: 'طلبات المشتريات', settings: 'الإعدادات' };
+const TITLES = { site: 'متابعة الموقع', contracts: 'التعاقدات', purchases: 'طلبات الإحتياج', settings: 'الإعدادات' };
 function switchTab(tab) {
   if (!TITLES[tab]) return;
   $$('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  $$('.module').forEach(m => m.hidden = m.id !== 'mod-' + tab);
+  // purchases = the contracts module in "need" mode (طلب إحتياج), same screen
+  const mod = tab === 'purchases' ? 'contracts' : tab;
+  $$('.module').forEach(m => m.hidden = m.id !== 'mod-' + mod);
   $('#top-title').textContent = TITLES[tab];
   if (tab === 'settings') loadSettings();
-  if (tab === 'contracts' && window.PMContracts) window.PMContracts.show();
+  if (mod === 'contracts' && window.PMContracts) window.PMContracts.show(tab === 'purchases' ? 'need' : 'ct');
   window.scrollTo(0, 0);
 }
 

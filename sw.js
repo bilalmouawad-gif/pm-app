@@ -1,5 +1,5 @@
 // PM-App service worker: open offline; app files network-first, CDN libs cache-first. Data (Supabase) never cached.
-const CACHE = 'pm-app-v9';
+const CACHE = 'pm-app-v10';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'contracts.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });

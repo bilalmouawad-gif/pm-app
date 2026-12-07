@@ -74,8 +74,15 @@ const KINDS = {
       { t: '📎 المرفقات', f: [{ k: 'docs', l: 'المرفقات', t: 'check',
         o: ['العقود والملاحق السابقة الخاصة بالاعمال محل طلب العلاوة', 'جدول كميات الاعمال المنفذة حتى تاريخ المطالبة بالعلاوة',
           'جدول كميات الاعمال المتبقية التي سيتم تطبيق العلاوة عليها', 'اعتماد الاستشاري للوحات الورشة', 'اعتماد الاستشاري للخامات',
-          'مطالبة كتابية من المقاول بعلاوة السعر'] }] }] }
+          'مطالبة كتابية من المقاول بعلاوة السعر'] }] }] },
+  // purchases tab: material requisition (format of Bilal's "طلب إحتياج" sheet). No prices.
+  need: { label: 'طلب إحتياج', icon: '🛒', hint: 'خامات من المخزن / المشتريات', who: 'المورد (اختياري)', need: 1,
+    sigs: ['امين المخزن', 'المهندس المسؤول', 'مدير المكتب الفنى', 'مدير الحصر و المستخلصات', 'مدير المشروع', 'مدير التكاليف'], secs: [
+      { t: '📌 بيانات الطلب', f: [{ k: 'supply_to', l: 'التوريد الى', s: 1, w: 1 }, { k: 'req_no', l: 'رقم الطلب' },
+        { k: 'dept', l: 'الجهة الطالبة', s: 1 }, { k: 'use', l: 'لزوم استخدام', w: 1 }] }] }
 };
+const NEED_HEAD = ['م', 'كود الصنف', 'اسم ووصف الصنف', 'الوحدة', 'الكمية المطلوبه', 'رصيد المخزن', 'الكمية المعتمده من إدارة التكاليف', 'كود مركز التكلفة', 'الملاحظات'];
+const NEED_W = [4, 11, 30, 6, 8, 7, 9, 13, 12];          // % of the page width
 const KIND = k => KINDS[k] || KINDS.contract;
 const STICKY = [...new Set(Object.values(KINDS).flatMap(K => K.secs.flatMap(s => s.f.filter(f => f.s).map(f => f.k))))];
 const company = () => localStorage.getItem('pm_company') || 'شركة الخليل للتجارة والمقاولات';
@@ -94,6 +101,15 @@ const fmtD = s => s && /^\d{4}-\d\d-\d\d$/.test(s) ? `${s.slice(8, 10)}/${s.slic
 let reqs = [], cur = null, projects = null, blds = [], sel = new Set(), qmap = {};
 let saveTimer, chain = Promise.resolve(), wired = false;
 let projFilter = localStorage.getItem('pm_ct_proj') || '', kindFilter = '';
+// MODE: 'ct' = contracts tab (4 contract kinds), 'need' = purchases tab (طلب إحتياج only)
+let MODE = 'ct';
+const NEED = () => MODE === 'need';
+const inMode = r => ((r.kind || 'contract') === 'need') === NEED();
+const modeKinds = () => Object.entries(KINDS).filter(([k]) => (k === 'need') === NEED());
+const fmtQ = n => num(n).toLocaleString('en-US', { maximumFractionDigits: 3 });
+const qtySum = its => its.reduce((s, i) => s + num(i.qty), 0);
+const lineShow = it => NEED() ? '' : money(lineTotal(it));
+const sumShow = its => NEED() ? fmtQ(qtySum(its)) : money(its.reduce((s, i) => s + lineTotal(i), 0));
 
 // ================= projects =================
 async function ensureProjects() {
@@ -120,8 +136,11 @@ function manualProject() {
 }
 
 // ================= list =================
-async function show() {
+async function show(mode) {
   if (!wired) wire();
+  mode = mode === 'need' ? 'need' : 'ct';
+  if (mode !== MODE) { if (cur) { await flush(); cur = null; } MODE = mode; kindFilter = ''; }
+  document.body.classList.toggle('mode-need', NEED());
   if (cur) return;                      // editor open: stay there
   try { reqs = await S().reqList(); } catch (e) { toast('خطأ: ' + e.message); reqs = []; }
   await ensureProjects();
@@ -131,26 +150,27 @@ async function show() {
 function renderList() {
   $('#ct-listview').hidden = false; $('#ct-editor').hidden = true;
   $('#ct-proj-filter').innerHTML = projOpts(projFilter, 'كل المشاريع').replace(/<option value="__manual">.*?<\/option>/, '');
-  $('#ct-kind-filter').innerHTML = [['', 'الكل'], ...Object.entries(KINDS).map(([k, K]) => [k, `${K.icon} ${K.label}`])]
+  $('#ct-kind-filter').innerHTML = [['', 'الكل'], ...modeKinds().map(([k, K]) => [k, `${K.icon} ${K.label}`])]
     .map(([k, l]) => `<button type="button" class="chip${kindFilter === k ? ' on' : ''}" data-kf="${k}">${l}</button>`).join('');
+  $('#ct-new').setAttribute('aria-label', NEED() ? 'طلب إحتياج جديد' : 'طلب تعاقد جديد');
   const q = norm($('#ct-q').value.trim());
-  const rows = reqs.filter(r => (!projFilter || r.project_code === projFilter) && (!kindFilter || (r.kind || 'contract') === kindFilter) &&
+  const rows = reqs.filter(r => inMode(r) && (!projFilter || r.project_code === projFilter) && (!kindFilter || (r.kind || 'contract') === kindFilter) &&
     (!q || norm([r.title, r.contractor, r.project_name, JSON.stringify(r.meta || {}), ...(r.items || []).map(i => i.description)].join(' ')).includes(q)));
   $('#dl-contractors').innerHTML = [...new Set(reqs.flatMap(r => [r.contractor, r.meta?.from]).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
   $('#ct-list').innerHTML = rows.length ? rows.map(r => {
     const [lbl, cls] = STAT[r.status] || STAT.draft, K = KIND(r.kind);
     return `<div class="card ct-card k-${esc(r.kind || 'contract')}" data-id="${esc(r.id)}">
       <div class="t-body" data-act="open">
-        <div class="ct-kind-line">${K.icon} ${K.label}${r.kind === 'addendum' && r.meta?.add_no ? ' رقم ' + esc(r.meta.add_no) : ''}</div>
+        <div class="ct-kind-line">${K.icon} ${K.label}${(r.kind === 'addendum' && r.meta?.add_no) || (r.kind === 'need' && r.meta?.req_no) ? ' رقم ' + esc(r.meta.add_no || r.meta.req_no) : ''}</div>
         <div class="t-title">${esc(r.title || 'طلب بدون اسم')}</div>
         <div class="meta">${r.contractor ? `<span>👷 ${esc(r.contractor)}</span>` : ''}${!projFilter && r.project_code ? `<span>🏗 ${esc(r.project_name || r.project_code)}</span>` : ''}
-          <span>${(r.items || []).length} سطر</span><b>${money(reqTotal(r))}</b>
+          <span>${(r.items || []).length} سطر</span>${r.kind === 'need' ? '' : `<b>${money(reqTotal(r))}</b>`}
           <span class="badge ${cls}">${lbl}</span>${r.req_date ? `<span>${esc(PM.fmtDate(r.req_date))}</span>` : ''}</div>
       </div>
       <div class="ct-card-act">
         <button class="btn small ghost" data-act="dup" title="نسخ">⧉</button>
         <button class="btn small ghost" data-act="xlsx" title="Excel">⬇</button>
-        <button class="btn small ghost" data-act="zip" title="ZIP">📦</button>
+        ${r.kind === 'need' ? '' : '<button class="btn small ghost" data-act="zip" title="ZIP">📦</button>'}
       </div></div>`;
   }).join('') : `<div class="empty"><b>📄</b>${reqs.length ? 'مفيش طلبات هنا' : 'مفيش طلبات لسه — دوس + وابدأ'}</div>`;
 }
@@ -158,7 +178,7 @@ function renderList() {
 function openPick() {
   $('#ct-pick').hidden = false; $('#ct-pick-err').textContent = '';
   $('#ct-pick-proj').innerHTML = projOpts(projFilter, '— اختار المشروع —');
-  $('#ct-kinds').innerHTML = Object.entries(KINDS).map(([k, K]) =>
+  $('#ct-kinds').innerHTML = modeKinds().map(([k, K]) =>
     `<button type="button" class="ct-kind-btn" data-k="${k}"><i>${K.icon}</i><b>${K.label}</b><small>${K.hint}</small></button>`).join('');
   if (!projects.length) $('#ct-pick-err').textContent = 'دليل مراكز التكلفة مش مرفوع — ارفعه من الإعدادات علشان المشاريع والعمارات تظهر، أو اختار "كود مشروع يدوي".';
   window.scrollTo(0, 0);
@@ -166,8 +186,9 @@ function openPick() {
 
 function blank(kind, pc) {
   const meta = {};
-  const last = reqs.find(r => r.project_code === pc && r.meta);   // reqs is newest-first
+  const last = reqs.find(r => r.project_code === pc && r.meta && ((r.kind === 'need') === (kind === 'need')));   // reqs is newest-first
   if (last) for (const k of STICKY) if (last.meta[k]) meta[k] = last.meta[k];
+  if (kind === 'need') { meta.supply_to ||= 'موقع ' + String(projName(pc)).replace(/^مشروع\s+/, ''); meta.dept ||= 'إدارة الانشاءات'; }
   return { kind, title: '', contractor: '', project_code: pc, project_name: projName(pc), status: 'draft', note: '',
     req_date: today(), items: [], meta };
 }
@@ -182,7 +203,7 @@ async function openEditor(r) {
   $('#ct-title').value = cur.title || ''; $('#ct-contractor').value = cur.contractor || '';
   $('#ct-status').value = cur.status || 'draft'; $('#ct-date').value = cur.req_date || '';
   $('#ct-note').value = cur.note || ''; $('#ct-saved').textContent = cur.id ? '' : 'جديد';
-  $('#ct-kind').innerHTML = Object.entries(KINDS).map(([k, K]) => `<option value="${k}">${K.icon} ${K.label}</option>`).join('');
+  $('#ct-kind').innerHTML = modeKinds().map(([k, K]) => `<option value="${k}">${K.icon} ${K.label}</option>`).join('');
   $('#ct-kind').value = cur.kind;
   clearAdd(true); sel = new Set(); qmap = {};
   window.scrollTo(0, 0);
@@ -201,6 +222,7 @@ function renderHead() {
 
 function autoTitle() {
   const K = KIND(cur.kind), m = cur.meta;
+  if (cur.kind === 'need') return [K.label + (m.req_no ? ` رقم ${m.req_no}` : ''), m.use, cur.project_name].filter(Boolean).join(' – ');
   const extra = cur.kind === 'addendum' && m.add_no ? ` رقم ${m.add_no}` : cur.kind === 'withdraw' && m.from ? ` من ${m.from}` : '';
   return [K.label + extra, cur.contractor, cur.project_name].filter(Boolean).join(' – ');
 }
@@ -267,7 +289,7 @@ function renderQgrid() {
 }
 
 function clearAdd(all) {
-  for (const id of ['#ct-desc', '#ct-price', '#ct-type', '#ct-act', '#ct-act-q', '#ct-qall', '#ct-lib-q']) $(id).value = '';
+  for (const id of ['#ct-desc', '#ct-price', '#ct-type', '#ct-icode', '#ct-stock', '#ct-act', '#ct-act-q', '#ct-qall', '#ct-lib-q']) $(id).value = '';
   $('#ct-lib').innerHTML = ''; $('#ct-act-res').innerHTML = ''; $('#ct-add-err').textContent = '';
   if (all) { $('#ct-unit').value = 'م3'; $('#ct-bld-manual').value = ''; }
   qmap = {}; renderUnits();
@@ -281,9 +303,10 @@ function renderUnits() {
 // ---- library of previous items: same project only ----
 function library() {
   const m = new Map();
-  for (const r of [cur, ...reqs.filter(x => x.id !== cur.id && x.project_code === cur.project_code)]) for (const it of r.items || []) {
+  for (const r of [cur, ...reqs.filter(x => x.id !== cur.id && x.project_code === cur.project_code && inMode(x))]) for (const it of r.items || []) {
     const k = gkey(it); if (!it.description || m.has(k)) continue;
-    m.set(k, { description: it.description, unit: it.unit, price: it.price, act: actOf(it.cc_code), type: it.type || '', src: r.contractor || r.title });
+    m.set(k, { description: it.description, unit: it.unit, price: it.price, act: actOf(it.cc_code), type: it.type || '', icode: it.item_code || '',
+      src: NEED() ? (r.meta?.use || r.title) : (r.contractor || r.title) });
   }
   return [...m.values()];
 }
@@ -293,7 +316,7 @@ function libSearch(q) {
   if (!ws.length) { $('#ct-lib').innerHTML = ''; return; }
   const hits = library().filter(x => { const d = norm(x.description); return ws.every(w => d.includes(w)); }).slice(0, 15);
   $('#ct-lib').innerHTML = hits.length ? hits.map((x, i) => `<button type="button" data-i="${i}">${esc(x.description)}
-    <code>${esc(x.unit)} · ${money(x.price)} · ${esc(x.act)}${x.src ? ' · ' + esc(x.src) : ''}</code></button>`).join('')
+    <code>${esc(x.unit)} · ${NEED() ? esc(x.icode || '—') : money(x.price)} · ${esc(x.act)}${x.src ? ' · ' + esc(x.src) : ''}</code></button>`).join('')
     : `<div class="none">مفيش بند زي كده في طلبات ${esc(cur.project_name || 'المشروع ده')}</div>`;
   $('#ct-lib').onclick = e => {
     const b = e.target.closest('button[data-i]'); if (!b) return;
@@ -304,6 +327,7 @@ function libSearch(q) {
 function fillAdd(x) {
   $('#ct-desc').value = x.description || ''; $('#ct-unit').value = x.unit || '';
   $('#ct-price').value = x.price ?? ''; $('#ct-act').value = x.act || ''; $('#ct-type').value = x.type || '';
+  $('#ct-icode').value = x.icode || x.item_code || '';
   renderUnits();
 }
 
@@ -336,7 +360,8 @@ async function addLines() {
   if (!list.length) return err.textContent = 'اختار عمارة واحدة على الأقل';
   const qall = $('#ct-qall').value;
   const lines = list.map(b => ({ id: uid(), type, cc_code: act ? `${cur.project_code}-${b}-${act}` : `${cur.project_code}-${b}`,
-    cc_name: '', description: desc, unit, qty: num(qmap[b] !== undefined && qmap[b] !== '' ? qmap[b] : qall), price: num(price), note: cur.note || '' }));
+    cc_name: '', description: desc, unit, qty: num(qmap[b] !== undefined && qmap[b] !== '' ? qmap[b] : qall), price: num(price), note: cur.note || '',
+    ...(NEED() ? { item_code: $('#ct-icode').value.trim(), stock: $('#ct-stock').value.trim() } : {}) }));
   let missing = 0;
   try {
     const found = new Map((await S().ccLookup(lines.map(l => l.cc_code))).map(r => [r.code, r.name_ar]));
@@ -363,17 +388,19 @@ function renderLines() {
       <textarea class="ct-gdesc" rows="2" data-f="description" aria-label="البيان">${esc(its[0].description)}</textarea>
       <div class="grid3">
         <label>الوحدة<input data-f="unit" value="${esc(its[0].unit)}"></label>
-        <label>السعر<input data-f="price" type="number" inputmode="decimal" step="any" value="${same ? esc(p0) : ''}" placeholder="${same ? '' : 'أسعار مختلفة'}"></label>
-        <label>TYPE<input data-f="type" value="${esc(its[0].type || '')}"></label>
+        ${NEED() ? `<label>كود الصنف<input data-f="item_code" dir="ltr" value="${esc(its[0].item_code || '')}"></label>
+        <label>رصيد المخزن<input data-f="stock" type="number" inputmode="decimal" step="any" value="${esc(its[0].stock ?? '')}"></label>`
+    : `<label>السعر<input data-f="price" type="number" inputmode="decimal" step="any" value="${same ? esc(p0) : ''}" placeholder="${same ? '' : 'أسعار مختلفة'}"></label>
+        <label>TYPE<input data-f="type" value="${esc(its[0].type || '')}"></label>`}
       </div>
       <label>ملاحظات<input data-f="note" value="${sameN ? esc(n0) : ''}" placeholder="${sameN ? '' : 'ملاحظات مختلفة'}"></label>
       <div class="ct-rows">${its.map(it => `<div class="ct-row" data-id="${esc(it.id)}">
         <div class="ct-cc"><b>${esc(bldOf(it.cc_code) || '—')}</b><code>${esc(it.cc_code)}</code>
           <small class="${it.cc_name ? '' : 'warn'}">${esc(it.cc_name || 'الكود مش في الدليل')}</small></div>
         <input class="ct-qty" type="number" inputmode="decimal" step="any" value="${esc(it.qty)}" aria-label="الكمية">
-        <span class="ct-lt"><span>${money(lineTotal(it))}</span>${same ? '' : `<small>@${money(it.price)}</small>`}</span>
+        <span class="ct-lt"><span>${lineShow(it)}</span>${same || NEED() ? '' : `<small>@${money(it.price)}</small>`}</span>
         <button class="x" data-del="${esc(it.id)}" aria-label="حذف السطر">✕</button></div>`).join('')}</div>
-      <div class="ct-gfoot"><span>${its.length} سطر · <b class="ct-gt">${money(its.reduce((s, i) => s + lineTotal(i), 0))}</b></span>
+      <div class="ct-gfoot"><span>${its.length} سطر · <b class="ct-gt">${sumShow(its)}</b>${NEED() ? ' ' + esc(its[0].unit) : ''}</span>
         <span><button class="btn small" data-gact="more">＋ عمارات تانية</button>
         <button class="btn small ghost danger" data-gact="del">حذف البند</button></span></div>
     </div>`;
@@ -383,7 +410,10 @@ function renderLines() {
 
 function totals() {
   $('#ct-count').textContent = `${cur.items.length} سطر · ${groups().length} بند`;
-  $('#ct-total').textContent = money(reqTotal(cur));
+  if (NEED()) {
+    const units = [...new Set(cur.items.map(i => i.unit))];
+    $('#ct-total').textContent = units.length === 1 ? `${fmtQ(qtySum(cur.items))} ${units[0]}` : '';
+  } else $('#ct-total').textContent = money(reqTotal(cur));
 }
 
 // ================= save =================
@@ -480,11 +510,74 @@ async function buildXlsx(r) {
   return wb.xlsx.writeBuffer();
 }
 
+// ---- "طلب إحتياج" sheet: same layout as Bilal's sheet (title, 5 header rows, B..J table, total, 6 signatures) ----
+async function buildNeedXlsx(r) {
+  if (!window.ExcelJS) await loadScript(EXCELJS);
+  const m = r.meta || {}, items = r.items || [];
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('طلب إحتياج', {
+    views: [{ rightToLeft: true }],
+    pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      margins: { left: .25, right: .25, top: .4, bottom: .4, header: .2, footer: .2 } }
+  });
+  ws.columns = [2, 5, 16, 45, 8, 11, 10, 14, 20, 30].map(w => ({ width: w }));
+  const F = (size, bold) => ({ name: 'Dubai', size, bold: !!bold });
+  const thin = { style: 'thin', color: { argb: 'FF000000' } };
+  const border = { top: thin, left: thin, bottom: thin, right: thin };
+  const grey = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9D9D9' } };
+  const mid = { horizontal: 'center', vertical: 'middle', wrapText: true, readingOrder: 'rtl' };
+
+  ws.mergeCells('B1:D1'); ws.getCell('B1').value = company(); ws.getCell('B1').font = F(11, true);
+  ws.mergeCells('B3:J3');
+  const t = ws.getCell('B3'); t.value = 'طلـــــب إحتيــــــاج'; t.font = F(20, true); t.alignment = mid;
+  ws.getRow(3).height = 34;
+  const hdr = [['التوريد الى', m.supply_to || ''], ['تاريخ الطلب', fmtD(r.req_date)], ['رقم الطلب', m.req_no || ''],
+    ['الجهة الطالبة', m.dept || ''], ['لزوم استخدام', m.use || '']];
+  hdr.forEach(([l, v], i) => {
+    const row = 5 + i;
+    ws.mergeCells(`D${row}:G${row}`);
+    const a = ws.getCell(`C${row}`), b = ws.getCell(`D${row}`);
+    a.value = l; a.font = F(12, true); a.fill = grey; a.border = border; a.alignment = mid;
+    b.value = v; b.font = F(12); b.border = border; b.alignment = { ...mid, horizontal: 'right' };
+    for (const c of ['E', 'F', 'G']) ws.getCell(`${c}${row}`).border = border;
+  });
+
+  const H = 11, h = ws.getRow(H); h.height = 45;
+  NEED_HEAD.forEach((x, i) => { const c = h.getCell(i + 2); c.value = x; c.font = F(11, true); c.fill = grey; c.border = border; c.alignment = mid; });
+  let row = H + 1;
+  items.forEach((it, i) => {
+    const x = ws.getRow(row);
+    const vals = [i + 1, it.item_code || '', it.description || '', it.unit || '', num(it.qty), it.stock === '' || it.stock == null ? '' : num(it.stock), '', it.cc_code || '', it.note || ''];
+    vals.forEach((v, j) => {
+      const c = x.getCell(j + 2); c.value = v; c.font = F(11); c.border = border;
+      c.alignment = { ...mid, horizontal: j === 2 || j === 8 ? 'right' : 'center' };
+    });
+    row++;
+  });
+  const units = [...new Set(items.map(i => i.unit))];
+  const tr = ws.getRow(row);
+  tr.getCell(4).value = 'المجموع'; tr.getCell(5).value = units.length === 1 ? units[0] : '';
+  tr.getCell(6).value = items.length ? { formula: `SUM(F${H + 1}:F${row - 1})`, result: qtySum(items) } : 0;
+  for (let c = 2; c <= 10; c++) { const cell = tr.getCell(c); cell.border = border; cell.fill = grey; cell.font = F(12, true); cell.alignment = mid; }
+  row += 2;
+  // signatures: B:C | D | E:F | G:H | I | J  (as in the original sheet)
+  const sig = [['B', 'C', 'امين المخزن'], ['D', 'D', 'المهندس المسؤول'], ['E', 'F', 'مدير المكتب الفنى'],
+    ['G', 'H', 'مدير الحصر و المستخلصات'], ['I', 'I', 'مدير المشروع'], ['J', 'J', 'مدير التكاليف']];
+  for (const [a, b, l] of sig) {
+    if (a !== b) { ws.mergeCells(`${a}${row}:${b}${row}`); ws.mergeCells(`${a}${row + 1}:${b}${row + 1}`); }
+    const c = ws.getCell(`${a}${row}`); c.value = 'توقيع ' + l; c.font = F(11, true); c.alignment = mid; c.border = border; c.fill = grey;
+    ws.getCell(`${a}${row + 1}`).border = border;
+  }
+  ws.getRow(row).height = 30; ws.getRow(row + 1).height = 45;
+  ws.pageSetup.printArea = `A1:J${row + 1}`;
+  return wb.xlsx.writeBuffer();
+}
+
 const reqName = r => safeName(r.title || '') || KIND(r.kind).label;
 async function exportExcel(r) {
   if (!(r.items || []).length) return toast('مفيش بنود');
   toast('بجهز ملف الـ Excel…');
-  deliver(new Blob([await buildXlsx(r)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), reqName(r) + '.xlsx');
+  deliver(new Blob([await (r.kind === 'need' ? buildNeedXlsx(r) : buildXlsx(r))],{ type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), reqName(r) + '.xlsx');
 }
 
 // ---- hand a file to the user: share sheet on the phone (needs a fresh tap), download on desktop ----
@@ -571,7 +664,12 @@ const PDF_CSS = `
 .pdfpage table.boq td.d{text-align:right}
 .pdfpage table.boq td.g,.pdfpage table.boq td.c{background:#e2efda}
 .pdfpage table.boq td.c{direction:ltr;white-space:nowrap}
-.pdfpage tr.tot td{font-weight:700;background:#d9d9d9}`;
+.pdfpage tr.tot td{font-weight:700;background:#d9d9d9}
+.pdfpage table.need{margin-top:10px;font-size:10.5px}
+.pdfpage table.need th{font-size:10px}
+.pdfpage table.need td.c{background:none;direction:ltr;white-space:nowrap}
+.pdfpage .need-sigs{margin-top:14px;grid-template-columns:repeat(6,1fr)}
+.pdfpage .need-sigs div{min-height:80px;font-size:10px}`;
 const boqRow = it => `<tr><td>${esc(it.type)}</td><td class="c">${esc(it.cc_code)}</td><td class="g">${esc(it.cc_name)}</td>
   <td class="d">${esc(it.description)}</td><td>${esc(it.unit)}</td><td>${num(it.qty)}</td><td>${num(it.price)}</td>
   <td>${money(lineTotal(it))}</td><td>${esc(it.note)}</td></tr>`;
@@ -637,12 +735,43 @@ function boqPages(r) {
   return pages;
 }
 
+// "طلب إحتياج" on A4 landscape pages (794px tall at 1123px wide): header block, table (head repeated), total, signatures
+function needPages(r) {
+  const m = r.meta || {}, items = r.items || [], pages = [], LIM = 794;
+  const cols = `<colgroup>${NEED_W.map(w => `<col style="width:${w}%">`).join('')}</colgroup>`;
+  const head = `<div class="pf-head"><b>${esc(company())}</b><h1>طلب إحتياج</h1><span>${esc(r.project_name || r.project_code || '')}</span></div>
+    <table class="pf-kv"><tr><th>التوريد الى</th><td>${esc(m.supply_to || '')}</td><th>تاريخ الطلب</th><td>${esc(fmtD(r.req_date))}</td></tr>
+    <tr><th>رقم الطلب</th><td>${esc(m.req_no || '')}</td><th>الجهة الطالبة</th><td>${esc(m.dept || '')}</td></tr>
+    <tr><th>لزوم استخدام</th><td colspan="3">${esc(m.use || '')}</td></tr></table>`;
+  let d, tb;
+  const start = first => {
+    d = pageDiv('landscape');
+    d.innerHTML = `${first ? head : ''}<table class="boq need">${cols}<thead><tr>${NEED_HEAD.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody></tbody></table>`;
+    tb = d.querySelector('table.need tbody'); pages.push(d);
+  };
+  const add = html => {
+    tb.insertAdjacentHTML('beforeend', html);
+    if (d.offsetHeight > LIM && tb.rows.length > 1) { tb.lastElementChild.remove(); start(false); tb.insertAdjacentHTML('beforeend', html); }
+  };
+  start(true);
+  items.forEach((it, i) => add(`<tr><td>${i + 1}</td><td class="c">${esc(it.item_code || '')}</td><td class="d">${esc(it.description)}</td>
+    <td>${esc(it.unit)}</td><td>${fmtQ(it.qty)}</td><td>${it.stock === '' || it.stock == null ? '' : fmtQ(it.stock)}</td><td></td>
+    <td class="c">${esc(it.cc_code)}</td><td class="d">${esc(it.note || '')}</td></tr>`));
+  const units = [...new Set(items.map(i => i.unit))];
+  add(`<tr class="tot"><td colspan="3">المجموع</td><td>${units.length === 1 ? esc(units[0]) : ''}</td><td>${fmtQ(qtySum(items))}</td><td colspan="4"></td></tr>`);
+  const sigs = `<div class="pf-sigs need-sigs">${KINDS.need.sigs.map(s => `<div><b>توقيع ${esc(s)}</b><span></span></div>`).join('')}</div>`;
+  d.insertAdjacentHTML('beforeend', sigs);
+  if (d.offsetHeight > LIM) { d.lastElementChild.remove(); d = pageDiv('landscape'); d.innerHTML = sigs; pages.push(d); }
+  return pages;
+}
+
 async function buildPdf(r, withForm) {
   await pdfLibs();
   const host = $('#pdf-host'); host.innerHTML = `<style>${PDF_CSS}</style>`;
   const pages = [];
   try {
-    if (withForm) {
+    if (r.kind === 'need') { for (const d of needPages(r)) pages.push({ c: await snap(d), land: true }); }
+    else if (withForm) {
       const d = pageDiv('portrait'); d.innerHTML = formHtml(r);
       const c = await snap(d), ph = Math.round(c.width * 297 / 210);
       if (c.height <= ph * 1.3) pages.push({ c, land: false });            // fits (shrunk a little if needed)
@@ -652,7 +781,7 @@ async function buildPdf(r, withForm) {
         pages.push({ c: part, land: false });
       }
     }
-    if ((r.items || []).length) for (const d of boqPages(r)) pages.push({ c: await snap(d), land: true });
+    if (r.kind !== 'need' && (r.items || []).length) for (const d of boqPages(r)) pages.push({ c: await snap(d), land: true });
   } finally { host.innerHTML = ''; }
   const { jsPDF } = window.jspdf;
   const pdf = new jsPDF({ unit: 'pt', format: 'a4', orientation: pages[0]?.land ? 'landscape' : 'portrait', compress: true });
@@ -745,6 +874,9 @@ async function importBOQ(file) {
         const ix = k => hd.findIndex(v => v.includes(k));
         const col = { desc: ix('البيان'), qty: ix('الكميه'), price: ix('السعر'), code: ix('costcentercode'), name: ix('costcentername'),
           unit: ix('الوحده'), type: ix('type'), note: ix('ملاحظ') };
+        if (col.desc < 0) col.desc = ix('وصفالصنف');                          // "طلب إحتياج" sheet
+        col.icode = ix('كودالصنف'); col.stock = ix('رصيد');
+        if (col.code < 0) col.code = ix('كودمركزالتكلف');
         if (col.desc < 0 || col.qty < 0) continue;
         if (col.code < 0) col.code = ix('code');
         got = { rows: rows.slice(h + 1), col }; break;
@@ -755,11 +887,12 @@ async function importBOQ(file) {
     const { rows, col } = got, g = (r, k) => col[k] >= 0 ? String(r[col[k]] ?? '').trim() : '';
     const items = [];
     for (const r of rows) {
-      const d = g(r, 'desc'); if (!d || norm(d).includes('مما جميعه') || norm(d).includes('الاجمالي')) continue;
+      const d = g(r, 'desc'); if (!d || ['مما جميعه', 'الاجمالي', 'المجموع', 'توقيع'].some(w => norm(d).includes(norm(w)))) continue;
       const q = num(g(r, 'qty')), p = num(g(r, 'price'));
       if (!q && !p && !g(r, 'code')) continue;
       items.push({ id: uid(), type: g(r, 'type'), cc_code: g(r, 'code'), cc_name: g(r, 'name'), description: d,
-        unit: g(r, 'unit'), qty: q, price: p, note: g(r, 'note') });
+        unit: g(r, 'unit'), qty: q, price: p, note: g(r, 'note'),
+        ...(NEED() ? { item_code: g(r, 'icode'), stock: g(r, 'stock') } : {}) });
     }
     if (!items.length) return toast('مفيش سطور اتقرت');
     const pc = (items.find(i => /^\d{3}-/.test(i.cc_code)) || {}).cc_code?.slice(0, 3);
@@ -776,7 +909,7 @@ const MAIL_TO = ['Hasan.Ramadan@ELkhalil-eg.com', 'Bishoy.Fawzy@ELkhalil-eg.com'
 function mailOutlook(r) {
   const subject = r.title || KIND(r.kind).label;
   const body = 'Dear All,\r\n\r\nGreetings,\r\n\r\nKindly find attached ' + subject + '.\r\n\r\nBest Regards,';
-  const to = MAIL_TO.join(','), q = 'subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+  const to = r.kind === 'need' ? '' : MAIL_TO.join(','), q ='subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
   const mailto = 'mailto:' + to + '?' + q;
   const ios = /iPhone|iPad/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
   if (!ios) { location.href = mailto; return; }            // desktop / Android: default mail app (Outlook if it's the default)
@@ -912,17 +1045,18 @@ function wire() {
   $('#ct-add-btn').onclick = addLines;
 
   // keyboard (desktop): Enter = next field / pick first result, Ctrl+Enter = add lines
-  const ORDER = ['#ct-lib-q', '#ct-desc', '#ct-unit', '#ct-price', '#ct-type', '#ct-act', '#ct-qall'];
   $('#ct-add').addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing) return;
     const t = e.target;
+    const ORDER = NEED() ? ['#ct-lib-q', '#ct-desc', '#ct-unit', '#ct-icode', '#ct-stock', '#ct-act', '#ct-qall']
+      : ['#ct-lib-q', '#ct-desc', '#ct-unit', '#ct-price', '#ct-type', '#ct-act', '#ct-qall'];
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); addLines(); return; }
     if (t.id === 'ct-desc') return;                                   // plain Enter = new line in the description
     if (t.id === 'ct-lib-q' || t.id === 'ct-act-q') {
       e.preventDefault();
       const first = $(t.id === 'ct-lib-q' ? '#ct-lib button' : '#ct-act-res button');
       if (first) first.click();
-      $(t.id === 'ct-lib-q' ? (first ? '#ct-price' : '#ct-desc') : '#ct-qall').focus();
+      $(t.id === 'ct-lib-q' ? (first ? (NEED() ? '#ct-stock' : '#ct-price') : '#ct-desc') : '#ct-qall').focus();
       return;
     }
     if (t.matches('#ct-qgrid input')) {
@@ -943,9 +1077,9 @@ function wire() {
     const q = e.target.closest('.ct-qty'); if (!q) return;
     const it = cur.items.find(x => x.id === q.closest('.ct-row').dataset.id); if (!it) return;
     it.qty = num(q.value);
-    q.closest('.ct-row').querySelector('.ct-lt > span').textContent = money(lineTotal(it));
+    q.closest('.ct-row').querySelector('.ct-lt > span').textContent = lineShow(it);
     const its = groups()[+q.closest('.ct-group').dataset.g] || [];
-    q.closest('.ct-group').querySelector('.ct-gt').textContent = money(its.reduce((s, i) => s + lineTotal(i), 0));
+    q.closest('.ct-group').querySelector('.ct-gt').textContent = sumShow(its);
     totals(); queueSave();
   };
   L.onchange = e => {

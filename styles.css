@@ -286,3 +286,8 @@ dialog#sheet::backdrop { background: rgba(10,20,30,.45); }
     max-height: calc(100vh - 12rem - var(--safe-b)); overflow: auto; margin: 0; }
   #ct-lines .ct-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.2rem; }
 }
+
+/* ---------- requisitions (purchases tab = contracts module in "need" mode) ---------- */
+body:not(.mode-need) .need-only { display: none !important; }
+body.mode-need .ct-only, body.mode-need #ct-kind-filter { display: none !important; }
+body.mode-need .ct-card { border-inline-start-color: var(--green); }
