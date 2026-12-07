@@ -209,6 +209,7 @@ async function openEditor(r) {
   window.scrollTo(0, 0);
   await ensureProjects();
   renderHead(); renderMeta(); renderFiles(); renderLines();
+  if (cur.kind === 'need') loadCatalog();
   await loadBuildings();
 }
 
@@ -331,6 +332,83 @@ function fillAdd(x) {
   renderUnits();
 }
 
+// ================= store items catalog (ERP report "أرصدة الأصناف") — requisitions only =================
+let catalog = null;
+async function loadCatalog(force) {
+  if (catalog && !force) return catalog;
+  try { catalog = (await S().itemsList()) || []; } catch (e) { catalog = []; toast('مش قادر أجيب أصناف المخزن: ' + e.message); }
+  catInfo(); return catalog;
+}
+function catInfo() {
+  const el = $('#ct-cat-info'); if (!el) return;
+  if (!catalog || !catalog.length) { el.textContent = 'مفيش أصناف لسه — استورد تقرير "أرصدة الأصناف" من السيستم'; return; }
+  const by = new Map();
+  for (const x of catalog) { const s = by.get(x.store) || { n: 0, d: x.as_of }; s.n++; by.set(x.store, s); }
+  el.textContent = [...by].map(([s, v]) => `${s || 'مخزن'}: ${v.n} صنف${v.d ? ' (' + fmtD(v.d) + ')' : ''}`).join(' · ');
+}
+// the store that belongs to the request's project (مخزن اتيكا <-> مشروع اتيكا)
+function projStore() {
+  const w = norm(String(cur?.project_name || '').replace(/^مشروع\s+/, '')).trim().split(/\s+/)[0];
+  return w ? [...new Set((catalog || []).map(x => x.store))].find(s => norm(s).includes(w)) || '' : '';
+}
+let catHits = [];
+function catSearch(q) {
+  const box = $('#ct-cat-res'); q = q.trim();
+  if (q.length < 2) { box.innerHTML = ''; catHits = []; return; }
+  const ws = norm(q).split(/\s+/).filter(Boolean), mine = projStore();
+  catHits = (catalog || []).filter(x => x.code.includes(q) || ws.every(w => norm(x.name).includes(w)))
+    .sort((a, b) => (b.store === mine) - (a.store === mine)).slice(0, 20);
+  box.innerHTML = catHits.length ? catHits.map((x, i) => `<button type="button" data-ci="${i}">${esc(x.name)}
+    <code>${esc(x.code)} · ${esc(x.unit || '')} · رصيد ${fmtQ(x.balance)}${x.store ? ' · ' + esc(x.store) : ''}</code></button>`).join('')
+    : `<div class="none">${(catalog || []).length ? 'مفيش صنف بالاسم أو الكود ده' : 'استورد أرصدة الأصناف الأول'}</div>`;
+}
+function catPick(x) {
+  $('#ct-desc').value = x.name; $('#ct-unit').value = x.unit || ''; $('#ct-icode').value = x.code;
+  $('#ct-stock').value = x.balance ?? ''; renderUnits();
+  $('#ct-cat-res').innerHTML = ''; $('#ct-cat-q').value = ''; catHits = [];
+}
+const cellN = v => norm(v).replace(/[ـ\s]+/g, '');
+function toIso(v) {
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const m = String(v || '').match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+}
+async function importItems(file) {
+  try {
+    toast('بقرا الأصناف…');
+    await loadXLSX();
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+    const out = new Map();
+    for (const sn of wb.SheetNames) {
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '' });
+      let col = null, asOf = null, store0 = '';
+      for (const r of rows) {
+        const hd = r.map(cellN);
+        if (!col) {                                   // above the table: report date + store name
+          for (const v of r) { if (!asOf) asOf = toIso(v); if (!store0 && /^مخزن/.test(String(v).trim())) store0 = String(v).trim(); }
+          const ix = f => hd.findIndex(f);
+          const code = ix(v => v === 'الكود' || v === 'كودالصنف'), name = ix(v => v === 'الصنف' || v === 'اسمالصنف');
+          if (code >= 0 && name >= 0) col = { code, name, unit: ix(v => v === 'الوحده'), price: ix(v => v.includes('سعرالوحده')),
+            store: ix(v => v === 'المخزن'), bal: ix(v => v.includes('المتاحه')) };
+          continue;
+        }
+        const code = String(r[col.code] ?? '').trim(), name = String(r[col.name] ?? '').trim();
+        if (!code || !name || cellN(code) === 'الكود') continue;      // repeated page headers / blanks
+        const store = (col.store >= 0 && String(r[col.store]).trim()) || store0;
+        const g = k => col[k] >= 0 ? r[col[k]] : '';
+        out.set(store + '|' + code, { store, code, name, unit: String(g('unit') || '').trim() || null,
+          price: g('price') === '' ? null : num(g('price')), balance: g('bal') === '' ? null : num(g('bal')), as_of: asOf });
+      }
+    }
+    const rows = [...out.values()];
+    if (!rows.length) return toast('مش لاقي عمودين "الكود" و"الصنف" في الملف');
+    const stores = [...new Set(rows.map(r => r.store))];
+    for (const s of stores) { toast(`بحفظ ${s || 'الأصناف'}…`); await S().itemsReplace(s, rows.filter(r => r.store === s)); }
+    await loadCatalog(true);
+    toast(`اتحفظ ${rows.length} صنف${stores[0] ? ' — ' + stores.join('، ') : ''}`);
+  } catch (e) { console.error(e); toast('خطأ في ملف الأصناف: ' + e.message); }
+}
+
 // ---- activity search: only the project's cost centers ----
 let actTimer;
 async function actSearch(q) {
@@ -369,7 +447,7 @@ async function addLines() {
   } catch { missing = lines.length; }
   cur.items.push(...lines);
   clearAdd(false); renderQgrid(); renderLines(); queueSave();
-  if (matchMedia('(pointer: fine)').matches) $('#ct-lib-q').focus();
+  if (matchMedia('(pointer: fine)').matches) $(NEED() ? '#ct-cat-q' : '#ct-lib-q').focus();
   toast(`اتضاف ${lines.length} سطر` + (missing ? ` — ${missing} كود مش لاقي اسمه في الدليل` : ''));
 }
 
@@ -1043,6 +1121,11 @@ function wire() {
   $('#ct-qall').oninput = () => $$('#ct-qgrid input').forEach(i => { i.placeholder = $('#ct-qall').value; });
   $('#ct-qgrid').oninput = e => { const i = e.target.closest('[data-q]'); if (i) qmap[i.dataset.q] = i.value; };
   $('#ct-add-btn').onclick = addLines;
+  // store items (requisitions)
+  let catT; $('#ct-cat-q').oninput = e => { clearTimeout(catT); catT = setTimeout(() => catSearch(e.target.value), 120); };
+  $('#ct-cat-res').onclick = e => { const b = e.target.closest('[data-ci]'); if (b) { catPick(catHits[+b.dataset.ci]); $('#ct-act').focus(); } };
+  $('#ct-cat-imp').onclick = () => $('#ct-cat-file').click();
+  $('#ct-cat-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importItems(f); };
 
   // keyboard (desktop): Enter = next field / pick first result, Ctrl+Enter = add lines
   $('#ct-add').addEventListener('keydown', e => {
@@ -1052,6 +1135,11 @@ function wire() {
       : ['#ct-lib-q', '#ct-desc', '#ct-unit', '#ct-price', '#ct-type', '#ct-act', '#ct-qall'];
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); addLines(); return; }
     if (t.id === 'ct-desc') return;                                   // plain Enter = new line in the description
+    if (t.id === 'ct-cat-q') {
+      e.preventDefault();
+      if (catHits[0]) { catPick(catHits[0]); $('#ct-act').focus(); } else $('#ct-lib-q').focus();
+      return;
+    }
     if (t.id === 'ct-lib-q' || t.id === 'ct-act-q') {
       e.preventDefault();
       const first = $(t.id === 'ct-lib-q' ? '#ct-lib button' : '#ct-act-res button');

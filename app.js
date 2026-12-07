@@ -85,6 +85,19 @@ function cloudStore(sb, cfg) {
                   : chk(await sb.from('contract_requests').insert(row).select().single());
     },
     reqDelete: async id => chk(await sb.from('contract_requests').delete().eq('id', id)),
+    // ---- store items catalog (patch 10): one store's report replaces that store's rows ----
+    itemsList: async () => {
+      const out = [];
+      for (let i = 0; ; i += 1000) {
+        const r = chk(await sb.from('item_catalog').select('store,code,name,unit,price,balance,as_of').order('store').order('code').range(i, i + 999));
+        out.push(...r); if (r.length < 1000) break;
+      }
+      return out;
+    },
+    itemsReplace: async (store, rows) => {
+      chk(await sb.from('item_catalog').delete().eq('store', store));
+      for (let i = 0; i < rows.length; i += 500) chk(await sb.from('item_catalog').insert(rows.slice(i, i + 500)));
+    },
     // projects = first 3 digits of the codes, named from the row whose code is that prefix (patch 07)
     ccProjects: async () => chk(await sb.rpc('cc_projects')),
     ccBuildings: async p => chk(await sb.rpc('cc_buildings', { p_project: p })),
@@ -189,6 +202,11 @@ function demoStore() {
       localStorage.setItem('pm_demo_reqs', JSON.stringify(a)); return row;
     },
     reqDelete: async id => localStorage.setItem('pm_demo_reqs', JSON.stringify(JSON.parse(localStorage.getItem('pm_demo_reqs') || '[]').filter(x => x.id !== id))),
+    itemsList: async () => JSON.parse(localStorage.getItem('pm_demo_items') || '[]'),
+    itemsReplace: async (store, rows) => {
+      const a = JSON.parse(localStorage.getItem('pm_demo_items') || '[]').filter(x => x.store !== store);
+      localStorage.setItem('pm_demo_items', JSON.stringify([...a, ...rows]));
+    },
     ccProjects: async () => ccGroup(r => /^[0-9]{3}(-|$)/.test(r.code) ? r.code.slice(0, 3) : null),
     ccBuildings: async p => ccGroup(r => r.code.startsWith(p + '-') ? p + '-' + r.code.split('-')[1] : null),
     ccLookup: async codes => { const s = new Set(codes); return ccAll().filter(r => r.is_item && s.has(r.code)).map(r => ({ code: r.code, name_ar: r.name_ar })); },

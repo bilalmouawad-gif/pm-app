@@ -106,7 +106,7 @@
             <button class="btn small" id="ct-xlsx">Excel ⬇</button>
             <button class="btn small" id="ct-print">PDF ⬇</button>
             <button class="btn small primary ct-only" id="ct-zip">📦 ZIP</button>
-            <button class="btn small" id="ct-mail">📧 Outlook</button>
+            <button class="btn small ct-only" id="ct-mail">📧 Outlook</button>
             <button class="btn small ghost" id="ct-more" aria-label="المزيد">⋯</button>
           </div>
         </div>
@@ -152,6 +152,13 @@
         <!-- fast add: one item × many buildings -->
         <details class="card pad ct-add" id="ct-add" open>
           <summary><b>➕ إضافة بند لعمارات</b></summary>
+          <div class="need-only ct-cat">
+            <label>🔎 دور في أصناف المخزن (اسم أو كود)<input id="ct-cat-q" type="search" autocomplete="off" placeholder="حديد 12 ، اسمنت ، 0\1\014…"></label>
+            <div class="cc-results" id="ct-cat-res"></div>
+            <div class="ct-cat-bar"><small class="muted" id="ct-cat-info"></small>
+              <button type="button" class="linkbtn" id="ct-cat-imp">⬆ استيراد أرصدة الأصناف (Excel)</button>
+              <input type="file" id="ct-cat-file" accept=".xlsx,.xls" hidden></div>
+          </div>
           <label>دور في بنودك القديمة<input id="ct-lib-q" type="search" placeholder="اكتب جزء من البيان… (البنود اللي استخدمتها قبل كده)"></label>
           <div class="cc-results" id="ct-lib"></div>
           <label>البيان *<textarea id="ct-desc" rows="2" placeholder="بالمتر المكعب نجارة وحدادة وفرمجة …"></textarea></label>

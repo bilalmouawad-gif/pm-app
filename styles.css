@@ -291,3 +291,5 @@ dialog#sheet::backdrop { background: rgba(10,20,30,.45); }
 body:not(.mode-need) .need-only { display: none !important; }
 body.mode-need .ct-only, body.mode-need #ct-kind-filter { display: none !important; }
 body.mode-need .ct-card { border-inline-start-color: var(--green); }
+.ct-cat { border-bottom: 1px dashed var(--line); padding-bottom: .5rem; margin-bottom: .4rem; }
+.ct-cat-bar { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-top: .3rem; }
